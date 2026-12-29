@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -6,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Outpost: Gün/Gece Savunma</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/mqttws31.min.js"></script>
   <style>
     * {
       box-sizing: border-box;
@@ -14,9 +13,9 @@
       -webkit-user-select: none;
       -webkit-tap-highlight-color: transparent;
       -webkit-touch-callout: none;
-      touch-action: none;
       outline: none;
     }
+    #gameCanvas, .round-btn, .slot, .joy-zone, #openChestBtn, #traderBtn, .hotbar { touch-action: none; }
 
     html, body {
       margin: 0;
@@ -311,10 +310,9 @@
       cursor: pointer;
     }
     .round-btn:active { transform: scale(0.93); }
-    #actionBtn { right: 18px; bottom: 84px; width: 68px; height: 68px; background: rgba(239, 68, 68, 0.9); font-size: 11px; }
+    #actionBtn { right: 18px; bottom: 84px; width: 74px; height: 74px; background: rgba(239, 68, 68, 0.9); font-size: 11px; }
     #buildBtn { right: 20px; bottom: 16px; width: 54px; height: 54px; background: rgba(59, 130, 246, 0.9); }
     #cycleBtn { right: 80px; bottom: 16px; width: 48px; height: 48px; background: rgba(100, 116, 139, 0.9); }
-    #torchBtn { right: 94px; bottom: 88px; width: 50px; height: 50px; background: rgba(249, 115, 22, 0.9); }
     #craftBtn { right: 136px; bottom: 16px; width: 52px; height: 52px; background: rgba(16, 185, 129, 0.92); }
 
     #craftPanel {
@@ -337,6 +335,21 @@
       touch-action: pan-y;
     }
     #craftPanel.open { display: flex; }
+    #tradePanel {
+      position: fixed; left: 10px; bottom: 152px; width: 250px; max-height: 50vh;
+      overflow-y: auto; z-index: 25; display: none; flex-direction: column; gap: 6px;
+      background: rgba(32, 20, 10, 0.95); border: 1px solid rgba(251,191,36,0.3);
+      border-radius: 14px; padding: 10px; box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+      pointer-events: auto; touch-action: pan-y;
+    }
+    #tradePanel.open { display: flex; }
+    #traderBtn {
+      position: fixed; bottom: 92px; left: 50%; transform: translateX(-50%);
+      z-index: 24; display: none; padding: 10px 18px; border: 2px solid #a855f7;
+      border-radius: 12px; background: rgba(76, 29, 149, 0.92); color: #f3e8ff;
+      font-weight: 800; font-size: 13px; pointer-events: auto; cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
     .craft-title { font-size: 12px; font-weight: 800; color: #fde68a; display: flex; justify-content: space-between; }
     .craft-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -389,10 +402,52 @@
       background: linear-gradient(135deg, #22c55e, #16a34a);
       color: #052e16; font-size: 15px; font-weight: 800; cursor: pointer;
     }
+
+    #storyOverlay {
+      position: fixed; inset: 0; z-index: 46; display: none;
+      background: radial-gradient(circle at 28% 78%, #241a14 0%, #05070a 68%);
+    }
+    #skipStoryBtn {
+      position: fixed; top: 16px; right: 16px; z-index: 50;
+      padding: 10px 18px; border: 1px solid rgba(255,255,255,0.35); border-radius: 10px;
+      background: rgba(15, 23, 42, 0.8); color: #fff; font-weight: 800; font-size: 13px; cursor: pointer;
+    }
+    #storyPortrait { position: absolute; left: 22px; bottom: 150px; filter: drop-shadow(0 8px 16px rgba(0,0,0,0.5)); }
+    #storyBubble {
+      position: absolute; left: 160px; right: 24px; bottom: 120px;
+      background: rgba(255,255,255,0.96); color: #111827; border-radius: 18px;
+      padding: 16px 18px; font-size: 14px; line-height: 1.55; min-height: 64px;
+      box-shadow: 0 14px 30px rgba(0,0,0,0.4); opacity: 0; transition: opacity 0.3s ease, transform 0.3s ease;
+      transform: translateY(6px);
+    }
+    #storyBubble.show { opacity: 1; transform: translateY(0); }
+    #storyBubble:after {
+      content: ''; position: absolute; left: -14px; bottom: 22px;
+      border: 10px solid transparent; border-right-color: rgba(255,255,255,0.96);
+    }
+    #storyHint { position: fixed; bottom: 34px; right: 24px; color: #94a3b8; font-size: 11px; z-index: 47; }
+    #questPopup {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+      z-index: 30; display: flex; align-items: center; gap: 10px;
+      background: rgba(12,16,13,0.92); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 14px; padding: 10px 16px; max-width: 86vw;
+      opacity: 0; transition: opacity 0.4s ease; pointer-events: none;
+    }
+    #questPopup.show { opacity: 1; }
+    #questPopup canvas { flex: none; }
+    #questPopup span { font-size: 12.5px; color: #f1f5f9; font-weight: 600; }
   </style>
 </head>
 <body>
   <canvas id="gameCanvas"></canvas>
+
+  <!-- Hikaye Modu Katmanı -->
+  <div id="storyOverlay">
+    <button id="skipStoryBtn">ATLA</button>
+    <canvas id="storyPortrait" width="130" height="130"></canvas>
+    <div id="storyBubble"></div>
+    <div id="storyHint">Devam etmek için ekrana dokun</div>
+  </div>
 
   <!-- 3D Uçak İntro Katmanı -->
   <div id="introOverlay">
@@ -428,10 +483,6 @@
       <button id="clanBtnHud">KLAN</button>
     </div>
 
-    <div id="mpHudPill" style="display:none;position:fixed;top:52px;right:8px;z-index:15;pointer-events:auto;background:rgba(15,23,20,0.9);border:1px solid rgba(56,189,248,0.55);color:#bae6fd;border-radius:10px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer;" title="Oda kodunu kopyalamak için tıkla">
-      Oda: <span id="mpCodeText">-</span> · <span id="mpPeerCount">1</span> kişi
-    </div>
-
     <div id="clanPanel">
       <div style="font-size:12px;font-weight:800;color:#fde68a;">Klan Yönetimi</div>
       <div style="display:flex;gap:6px;">
@@ -454,7 +505,13 @@
     </div>
 
     <div id="msg"></div>
+    <div id="questPopup"><canvas id="questPortrait" width="34" height="34"></canvas><span id="questText"></span></div>
     <button id="openChestBtn">SANDIĞI AÇ (E)</button>
+    <button id="traderBtn">TÜCCARLA KONUŞ (R)</button>
+    <div id="tradePanel">
+      <div class="craft-title"><span>Tüccar</span><span style="color:#94a3b8;">R</span></div>
+      <div id="tradeList"></div>
+    </div>
 
     <div id="craftPanel">
       <div class="craft-title"><span>Üretim (60 Eşya)</span><span style="color:#94a3b8;">C</span></div>
@@ -472,7 +529,6 @@
 
     <div class="joy-zone" id="joyZone"><div class="joy-knob" id="joyKnob"></div></div>
     <button class="round-btn" id="craftBtn">CRAFT</button>
-    <button class="round-btn" id="torchBtn">MEŞALE</button>
     <button class="round-btn" id="cycleBtn">YAPI</button>
     <button class="round-btn" id="buildBtn">KUR</button>
     <button class="round-btn" id="actionBtn">VUR</button>
@@ -482,13 +538,24 @@
     <div class="menu-card">
       <h1>Outpost: Gün/Gece Savunma</h1>
       <p>Tek oyunculu, oda kodlu veya hazır sunucu (Claude) ile oyna. Dünya koduna göre evin ve eşyaların kaydedilir.</p>
+      <div style="display:flex;gap:6px;margin-bottom:6px;">
+        <input id="accUser" placeholder="Kullanıcı adı" maxlength="16" style="flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.32);color:#fff;font-size:12px;user-select:text;-webkit-user-select:text;" />
+        <input id="accPass" type="password" placeholder="Şifre" maxlength="20" style="flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.32);color:#fff;font-size:12px;user-select:text;-webkit-user-select:text;" />
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:5px;">
+        <button class="mini-btn" id="accRegisterBtn" style="flex:1;padding:8px;">Kayıt Ol</button>
+        <button class="mini-btn" id="accLoginBtn" style="flex:1;padding:8px;background:#3b82f6;color:#fff;">Giriş Yap</button>
+      </div>
+      <div id="accStatus" style="font-size:10px;color:#94a3b8;margin-bottom:10px;">Hesap bu cihazda saklanır (sunucu yok)</div>
+      <div id="colorRow" style="display:flex;gap:8px;justify-content:center;margin-bottom:10px;"></div>
       <input id="nameInput" placeholder="İsmin" maxlength="14" />
-      <input id="roomCodeInput" placeholder="Oda / Dünya Kodu (boş bırakırsan otomatik üretir)" maxlength="32" />
+      <input id="roomCodeInput" placeholder="Sadece 'Oda Kodu' için — boşsa otomatik kod üretilir" maxlength="40" />
       <div class="mode-select">
         <button class="mode-btn active" id="modeSolo">Tek Oyunculu</button>
         <button class="mode-btn" id="modeRoom">Oda Kodu</button>
         <button class="mode-btn" id="modeCloud">Hazır Sunucu</button>
       </div>
+      <button class="mode-btn active" id="storyToggleBtn" style="width:100%; margin-bottom:12px;">📖 Hikaye Modu: AÇIK</button>
       <button class="start-btn" id="startBtn">Uçağa Bin (3D)</button>
     </div>
   </div>
@@ -570,6 +637,14 @@
       });
     }
 
+    const TRADE_OFFERS = [
+      { id: 't1', name: '10 Odun → 6 Taş', cost: { wood: 10 }, grant: { stone: 6 } },
+      { id: 't2', name: '8 Taş → 4 Metal', cost: { stone: 8 }, grant: { metal: 4 } },
+      { id: 't3', name: '5 Metal → 12 Mermi', cost: { metal: 5 }, grant: { ammo: 12 } },
+      { id: 't4', name: '3 Elmas → 40 Mermi + 2 Bomba', cost: { diamond: 3 }, grant: { ammo: 40, grenades: 2 } },
+      { id: 't5', name: '20 Odun + 10 Taş → 1 Elmas', cost: { wood: 20, stone: 10 }, grant: { diamond: 1 } }
+    ];
+
     // ---------- OYUN DURUMU ----------
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
@@ -598,8 +673,6 @@
 
     const state = {
       running: false, name: 'Oyuncu', team: '', mode: 'solo', roomCode: 'SOLO-1',
-      playerId: 'p_' + Math.random().toString(36).slice(2, 10),
-      mpStatus: 'offline', peerCount: 1,
       clans: ['Gölge', 'Bozkurt', 'Kızıl'], shieldActive: false,
       slot: 0, buildIdx: 0, day: 1, timeOfDay: 8, night: false,
       temp: 18, hunger: 100, thirst: 100,
@@ -612,88 +685,24 @@
       cam: { x: 0, y: 0 },
       trees: [], rocks: [], metals: [], diamonds: [], loot: [], chests: [], structures: [],
       zombies: [], animals: [], bullets: [], particles: [], drops: [],
-      peers: {},
       wreckage: { x: 260, y: -180 },
-      keys: {}, joyVec: { x: 0, y: 0 }, mouseDown: false, lastShot: 0, spawnTimer: 0, nearChest: null
+      keys: {}, joyVec: { x: 0, y: 0 }, mouseDown: false, lastShot: 0, spawnTimer: 0, nearChest: null,
+      peers: {}, stars: [], paths: [], mqttTopic: '', mqttClient: null, myId: '', storyMode: true,
+      customColor: '#22c55e', questFlags: { wreck: false, build: false, night: false, boss: false, bossDown: false },
+      traders: [], nearTrader: null, boss: null, bossSpawnedDay: 0
     };
 
-    // ---------- ÜCRETSİZ P2P MULTIPLAYER (PEERJS - HESAPSIZ) ----------
-    let peer = null, peerConns = [];
-    function getSaveKey() {
-      return 'outpost_save_' + state.mode + '_' + (state.roomCode || 'SOLO-1');
-    }
+    function getSaveKey() { return 'outpost_save_' + (state.roomCode || 'SOLO-1'); }
     function saveWorld() {
       try {
         localStorage.setItem(getSaveKey(), JSON.stringify({
-          day: state.day, timeOfDay: state.timeOfDay, team: state.team,
-          clans: state.clans, shieldActive: state.shieldActive, houseHp: state.houseHp,
+          day: state.day, timeOfDay: state.timeOfDay, team: state.team, clans: state.clans,
+          shieldActive: state.shieldActive, houseHp: state.houseHp,
           wood: state.wood, stone: state.stone, metal: state.metal, diamond: state.diamond,
           ammo: state.ammo, grenades: state.grenades,
-          unlockedSlots: state.unlockedSlots, craftedBuilds: state.craftedBuilds,
-          structures: state.structures
+          unlockedSlots: state.unlockedSlots, craftedBuilds: state.craftedBuilds, structures: state.structures
         }));
       } catch (e) {}
-    }
-    function updateMpHud() {
-      const pill = document.getElementById('mpHudPill');
-      if (!pill) return;
-      if (state.mode === 'solo') { pill.style.display = 'none'; return; }
-      pill.style.display = 'block';
-      document.getElementById('mpCodeText').textContent = state.roomCode;
-      document.getElementById('mpPeerCount').textContent = 1 + peerConns.filter(c => c && c.open).length;
-    }
-    function initP2P() {
-      if (state.mode === 'solo' || typeof Peer === 'undefined') { updateMpHud(); return; }
-      const cleanCode = (state.roomCode || 'TR-' + Math.floor(1000 + Math.random() * 9000)).replace(/[^a-zA-Z0-9_-]/g, '');
-      state.roomCode = cleanCode;
-      const hostId = 'outpost-tr-' + cleanCode;
-      try {
-        const pHost = new Peer(hostId);
-        pHost.on('open', () => {
-          peer = pHost;
-          state.mpStatus = 'host';
-          updateMpHud();
-          toast('Oda kuruldu: ' + cleanCode + ' (arkadaşın bu kodla katılsın)');
-        });
-        pHost.on('connection', conn => {
-          setupConn(conn);
-          toast('Bir oyuncu odaya katıldı!');
-        });
-        pHost.on('error', () => {
-          pHost.destroy();
-          const pClient = new Peer();
-          pClient.on('open', () => {
-            peer = pClient;
-            state.mpStatus = 'client';
-            const conn = peer.connect(hostId);
-            setupConn(conn);
-            updateMpHud();
-            toast('Odaya bağlanıldı: ' + cleanCode);
-          });
-        });
-      } catch (e) {}
-      updateMpHud();
-    }
-
-    function setupConn(conn) {
-      conn.on('open', () => {
-        if (!peerConns.includes(conn)) peerConns.push(conn);
-        updateMpHud();
-      });
-      conn.on('data', d => {
-        if (!d || !d.id) return;
-        state.peers[d.id] = { x: d.x, y: d.y, dir: d.dir, name: d.name, team: d.team, ts: Date.now() };
-      });
-      conn.on('close', () => {
-        peerConns = peerConns.filter(c => c !== conn);
-        updateMpHud();
-      });
-    }
-
-    function broadcastPos() {
-      if (peerConns.length === 0) return;
-      const payload = { id: state.playerId, x: state.player.x, y: state.player.y, dir: state.player.dir, name: state.name, team: state.team };
-      peerConns.forEach(c => { try { if (c.open) c.send(payload); } catch (e) {} });
     }
     function loadWorld() {
       try {
@@ -769,9 +778,106 @@
         state.animals.push({
           x: (rng() - 0.5) * WORLD * 0.9, y: (rng() - 0.5) * WORLD * 0.9,
           vx: (rng() - 0.5) * 30, vy: (rng() - 0.5) * 30,
-          ...k, hitFlash: 0, aiT: rng() * 3
+          ...k, hitFlash: 0, aiT: rng() * 3, face: 0
         });
       }
+
+      // Tüccarlar
+      state.traders = [];
+      for (let i = 0; i < 3; i++) {
+        const ang = (i / 3) * 6.28 + 0.5;
+        state.traders.push({ x: Math.cos(ang) * 300, y: Math.sin(ang) * 300, name: 'Tüccar ' + (i + 1) });
+      }
+      state.boss = null; state.bossSpawnedDay = 0;
+
+      // Patikalı toprak yollar: üsten dışarı doğru
+      state.paths = [];
+      const pathCount = 6;
+      for (let i = 0; i < pathCount; i++) {
+        const ang = (i / pathCount) * 6.28 + rng() * 0.4;
+        const len = 480 + rng() * 420, steps = 6;
+        const pts = [{ x: 0, y: 0 }];
+        for (let s = 1; s <= steps; s++) {
+          const d = (len / steps) * s;
+          const jig = (rng() - 0.5) * 70;
+          pts.push({ x: Math.cos(ang) * d + Math.cos(ang + 1.57) * jig, y: Math.sin(ang) * d + Math.sin(ang + 1.57) * jig });
+        }
+        state.paths.push(pts);
+      }
+    }
+
+    // ---------- HİKAYE MODU (trajik, konuşma balonlu animasyon) ----------
+    const STORY_LINES = [
+      { t: 'Dünya sustu... Önce haberler kesildi, sonra ışıklar, sonra sesler.', sad: false },
+      { t: 'Ailemi alan şey insana benzemiyordu. Devasa, nefesi bile toprağı titretiyordu.', sad: true },
+      { t: 'Annemin elini son kez tuttuğumda bana sadece "hayatta kal" demişti.', sad: true },
+      { t: 'O günden beri tek başımayım. Kimseyi bulamadım... ama aramayı bırakmadım.', sad: true },
+      { t: 'Ona bir isim verdim: Kabus. Çünkü gözlerimi her kapadığımda hâlâ oradaydı.', sad: true },
+      { t: 'Bindiğim son uçak da düşüyor şimdi. Belki de bu, bir son değil, yeni bir başlangıçtır.', sad: false },
+      { t: 'Bu topraklarda hayatta kalacağım. Ve belki... belki artık yalnız değilimdir.', sad: false }
+    ];
+    let storyIdx = -1, storyTypeTimer = null;
+    function drawStoryPortrait(sad) {
+      const c = document.getElementById('storyPortrait').getContext('2d');
+      c.clearRect(0, 0, 130, 130);
+      c.fillStyle = '#e8bb8d'; c.beginPath(); c.arc(65, 68, 50, 0, 7); c.fill();
+      c.fillStyle = '#1e293b'; c.beginPath(); c.arc(48, 60, 5.5, 0, 7); c.arc(82, 60, 5.5, 0, 7); c.fill();
+      c.strokeStyle = '#1e293b'; c.lineWidth = 3; c.lineCap = 'round';
+      c.beginPath();
+      if (sad) { c.moveTo(52, 92); c.quadraticCurveTo(65, 82, 78, 92); }
+      else { c.moveTo(52, 86); c.quadraticCurveTo(65, 96, 78, 86); }
+      c.stroke();
+      if (sad) { c.fillStyle = 'rgba(96,165,250,0.85)'; c.beginPath(); c.ellipse(48, 72, 3, 7, 0, 0, 7); c.fill(); }
+    }
+    function typeStoryLine(text, el, onDone) {
+      clearInterval(storyTypeTimer);
+      el.classList.remove('show'); el.textContent = '';
+      setTimeout(() => {
+        el.classList.add('show');
+        let i = 0;
+        storyTypeTimer = setInterval(() => {
+          el.textContent += text[i]; i++;
+          if (i >= text.length) { clearInterval(storyTypeTimer); if (onDone) onDone(); }
+        }, 26);
+      }, 160);
+    }
+    function nextStoryLine(bubble, finish) {
+      storyIdx++;
+      if (storyIdx >= STORY_LINES.length) { finish(); return; }
+      drawStoryPortrait(STORY_LINES[storyIdx].sad);
+      typeStoryLine(STORY_LINES[storyIdx].t, bubble);
+    }
+    function playStorySequence(onDone) {
+      const overlay = document.getElementById('storyOverlay');
+      const bubble = document.getElementById('storyBubble');
+      overlay.style.display = 'block';
+      storyIdx = -1;
+      let done = false;
+      function finish() {
+        if (done) return; done = true;
+        clearInterval(storyTypeTimer);
+        overlay.style.display = 'none'; overlay.onclick = null;
+        onDone();
+      }
+      document.getElementById('skipStoryBtn').onclick = (e) => { e.stopPropagation(); finish(); };
+      overlay.onclick = () => nextStoryLine(bubble, finish);
+      nextStoryLine(bubble, finish);
+    }
+
+    let questTimer = null;
+    function showQuest(text, sad) {
+      const pop = document.getElementById('questPopup');
+      const pc = document.getElementById('questPortrait').getContext('2d');
+      pc.clearRect(0, 0, 34, 34);
+      pc.fillStyle = '#e8bb8d'; pc.beginPath(); pc.arc(17, 18, 14, 0, 7); pc.fill();
+      pc.fillStyle = '#1e293b'; pc.beginPath(); pc.arc(12, 16, 1.6, 0, 7); pc.arc(22, 16, 1.6, 0, 7); pc.fill();
+      pc.strokeStyle = '#1e293b'; pc.lineWidth = 1.4;
+      pc.beginPath(); if (sad) { pc.moveTo(12, 24); pc.quadraticCurveTo(17, 20, 22, 24); } else { pc.moveTo(12, 22); pc.quadraticCurveTo(17, 26, 22, 22); }
+      pc.stroke();
+      document.getElementById('questText').textContent = text;
+      clearTimeout(questTimer);
+      pop.classList.add('show');
+      questTimer = setTimeout(() => pop.classList.remove('show'), 4200);
     }
 
     // ---------- 3D UÇAK İNTROSU (YAĞMUR + ŞİMŞEK + ALARM + DİKLEMESİNE DÜŞÜŞ) ----------
@@ -879,7 +985,7 @@
     }
 
     // ---------- ÇİZİM ----------
-    function drawPerson(x, y, dir, color, phase, label) {
+    function drawPerson(x, y, dir, color, phase, label, holdingTorch) {
       const sw = Math.sin(phase || 0) * 7, bob = Math.abs(Math.sin(phase || 0)) * 2;
       ctx.save(); ctx.translate(x, y);
       ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(0, 12, 13, 5, 0, 0, 7); ctx.fill();
@@ -891,7 +997,22 @@
       ctx.beginPath(); ctx.moveTo(-9, -2 - bob); ctx.lineTo(-9 - sw * 0.6, 8 - bob * 0.3); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(9, -2 - bob); ctx.lineTo(9 + sw * 0.6, 8 - bob * 0.3); ctx.stroke();
       ctx.fillStyle = '#e8bb8d'; ctx.beginPath(); ctx.arc(0, -10 - bob, 8, 0, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -2 - bob); ctx.lineTo(Math.cos(dir) * 20, Math.sin(dir) * 20 - 2 - bob); ctx.stroke();
+      // Yüz
+      const fx = Math.cos(dir) * 3.2, fy = Math.sin(dir) * 3.2 - 10 - bob;
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath(); ctx.arc(fx + Math.cos(dir + 1.2) * 3, fy + Math.sin(dir + 1.2) * 3, 1.3, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(fx + Math.cos(dir - 1.2) * 3, fy + Math.sin(dir - 1.2) * 3, 1.3, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(fx, fy + 3, 2.4, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      if (holdingTorch) {
+        const tx = Math.cos(dir) * 21, ty = Math.sin(dir) * 21 - 2 - bob;
+        ctx.strokeStyle = '#78350f'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, -2 - bob); ctx.lineTo(tx, ty); ctx.stroke();
+        const flick = 4.5 + Math.sin((phase || 0) * 6) * 1.4;
+        ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(tx, ty - 3, flick, 0, 7); ctx.fill();
+        ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(tx, ty - 4, flick * 0.5, 0, 7); ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -2 - bob); ctx.lineTo(Math.cos(dir) * 20, Math.sin(dir) * 20 - 2 - bob); ctx.stroke();
+      }
       if (label) { ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(label, 0, -25); }
       ctx.restore();
     }
@@ -918,6 +1039,10 @@
     function drawAnimal(a, animBase) {
       const sw = Math.sin(animBase * 1.8 + (a.x * 0.02 + a.y * 0.02)) * 4;
       ctx.save(); ctx.translate(a.x, a.y);
+      const face = a.face || 0;
+      if (face === Math.PI) ctx.scale(-1, 1);
+      else if (face === Math.PI / 2) ctx.rotate(Math.PI / 2);
+      else if (face === -Math.PI / 2) ctx.rotate(-Math.PI / 2);
       ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(2, a.r * 0.22); ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(-a.r*0.55, a.r*0.2); ctx.lineTo(-a.r*0.55 + sw*0.5, a.r*0.88);
@@ -933,6 +1058,65 @@
       ctx.beginPath(); ctx.arc(a.r*0.82, -a.r*0.28, a.r*0.45, 0, 7); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(a.r*0.98, -a.r*0.34, 1.8, 0, 7); ctx.fill();
       ctx.restore();
+    }
+
+    function drawTree(t) {
+      ctx.save(); ctx.translate(t.x, t.y);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(0, t.r * 0.55, t.r * 0.7, t.r * 0.22, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#6b4423'; ctx.strokeStyle = '#3b240f'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(-t.r * 0.11, t.r * 0.1, t.r * 0.22, t.r * 0.55, t.r * 0.06); ctx.fill(); ctx.stroke();
+      const cols = ['#2f6e3b', '#327543', '#2a5f36', '#3a7a46'];
+      const col = t.hitFlash > 0 ? '#bbf7d0' : cols[t.style % cols.length];
+      ctx.fillStyle = col; ctx.strokeStyle = '#14331d'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -t.r * 0.42, t.r * 0.58, 0, 7);
+      ctx.arc(-t.r * 0.42, -t.r * 0.08, t.r * 0.46, 0, 7);
+      ctx.arc(t.r * 0.42, -t.r * 0.08, t.r * 0.46, 0, 7);
+      ctx.arc(0, t.r * 0.08, t.r * 0.5, 0, 7);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawPaths() {
+      if (!state.paths || !state.paths.length) return;
+      ctx.save();
+      state.paths.forEach(pts => {
+        ctx.strokeStyle = 'rgba(126,98,60,0.5)'; ctx.lineWidth = 24; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y); ctx.stroke();
+        ctx.strokeStyle = 'rgba(188,158,112,0.45)'; ctx.lineWidth = 9; ctx.setLineDash([16, 12]); ctx.stroke(); ctx.setLineDash([]);
+      });
+      ctx.restore();
+    }
+
+    function drawTrader(t) {
+      ctx.save(); ctx.translate(t.x, t.y);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, 13, 13, 5, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#6b21a8'; ctx.beginPath(); ctx.moveTo(-11, 14); ctx.lineTo(-7, -8); ctx.lineTo(7, -8); ctx.lineTo(11, 14); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e8bb8d'; ctx.beginPath(); ctx.arc(0, -14, 8, 0, 7); ctx.fill();
+      ctx.fillStyle = '#a855f7'; ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(9, -16); ctx.lineTo(0, -30); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(-3, -14, 1.3, 0, 7); ctx.arc(3, -14, 1.3, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fde68a'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(t.name, 0, -35);
+      ctx.restore();
+    }
+
+    function drawBoss(b, animBase) {
+      const pulse = 1 + Math.sin(animBase * 2) * 0.04;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.scale(pulse, pulse);
+      ctx.fillStyle = 'rgba(127,29,29,0.25)'; ctx.beginPath(); ctx.arc(0, 0, b.auraR, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(0, b.size * 0.8, b.size * 0.9, b.size * 0.3, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#1c0a0a'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(0, 0, b.size, b.size * 0.85, 0, 0, 7); ctx.fill(); ctx.stroke();
+      for (let i = -3; i <= 3; i++) {
+        ctx.beginPath(); ctx.moveTo(i * b.size * 0.22, -b.size * 0.75);
+        ctx.lineTo(i * b.size * 0.22 + 4, -b.size * 1.25); ctx.lineTo(i * b.size * 0.22 + 8, -b.size * 0.75);
+        ctx.closePath(); ctx.fillStyle = '#0c0606'; ctx.fill();
+      }
+      const glow = 0.6 + Math.sin(animBase * 5) * 0.4;
+      ctx.fillStyle = `rgba(239,68,68,${glow})`;
+      ctx.beginPath(); ctx.arc(-b.size * 0.32, -b.size * 0.1, b.size * 0.14, 0, 7); ctx.arc(b.size * 0.32, -b.size * 0.1, b.size * 0.14, 0, 7); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(b.x - 40, b.y - b.size - 22, 80, 7);
+      ctx.fillStyle = '#7f1d1d'; ctx.fillRect(b.x - 40, b.y - b.size - 22, 80 * Math.max(0, b.hp / b.maxHp), 7);
     }
 
     function drawWreckage() {
@@ -952,12 +1136,24 @@
       const p = state.player, rx = p.x + Math.cos(p.dir) * 44, ry = p.y + Math.sin(p.dir) * 44;
       const now = performance.now();
       if (!state.unlockedSlots[state.slot]) {
-        // El ile yavaşça ağaç/taş topla
-        for (let i = state.trees.length - 1; i >= 0; i--) {
+        // Çıplak el: kaynak toplarken yavaş, ama canlıya vuruşta daha hızlı tepki verir
+        let hitEnemy = false;
+        state.zombies.forEach(z => { if (Math.hypot(rx - z.x, ry - z.y) < z.size + 30) { z.hp -= 4; hitEnemy = true; } });
+        state.animals.forEach(a => { if (Math.hypot(rx - a.x, ry - a.y) < a.r + 30) { a.hp -= 4; a.hitFlash = 0.14; hitEnemy = true; } });
+        if (hitEnemy) { if (now - state.lastShot < 220) { updateHud(); return; } state.lastShot = now; updateHud(); return; }
+        if (now - state.lastShot < 500) return;
+        state.lastShot = now;
+        let gathered = false;
+        for (let i = state.trees.length - 1; i >= 0 && !gathered; i--) {
           const t = state.trees[i];
-          if (Math.hypot(rx - t.x, ry - t.y) < t.r + 24) { t.hp -= 0.5; t.hitFlash = 0.14; state.wood += 1; if (t.hp <= 0) state.trees.splice(i, 1); updateHud(); return; }
+          if (Math.hypot(rx - t.x, ry - t.y) < t.r + 24) { t.hp -= 0.35; t.hitFlash = 0.14; state.wood += 1; if (t.hp <= 0) state.trees.splice(i, 1); gathered = true; }
         }
-        toast('Slot boş! Craft (C) ile alet/silah üret.');
+        if (!gathered) for (let i = state.rocks.length - 1; i >= 0 && !gathered; i--) {
+          const r = state.rocks[i];
+          if (Math.hypot(rx - r.x, ry - r.y) < r.r + 24) { r.hp -= 0.3; r.hitFlash = 0.14; state.stone += 1; if (r.hp <= 0) state.rocks.splice(i, 1); gathered = true; }
+        }
+        if (!gathered) toast('Çıplak el yavaş! Craft (C) ile alet üret.');
+        updateHud();
         return;
       }
       if (state.slot === 0) {
@@ -1039,6 +1235,34 @@
       });
     }
 
+    function tradeItem(id) {
+      const r = TRADE_OFFERS.find(x => x.id === id); if (!r) return;
+      if (!canAfford(r.cost)) { toast('Yetersiz malzeme'); return; }
+      for (const k in r.cost) state[k] -= r.cost[k];
+      for (const k in r.grant) state[k] = (state[k] || 0) + r.grant[k];
+      toast('Takas tamam: ' + r.name); renderTradeList(); updateHud(); saveWorld();
+    }
+    function renderTradeList() {
+      const list = document.getElementById('tradeList'); if (!list) return;
+      list.innerHTML = '';
+      TRADE_OFFERS.forEach(r => {
+        const ok = canAfford(r.cost);
+        const row = document.createElement('div'); row.className = 'craft-row';
+        const meta = document.createElement('div'); meta.className = 'craft-meta';
+        meta.innerHTML = `<span class="craft-name">${r.name}</span>`;
+        const tag = document.createElement('span'); tag.className = 'craft-tag';
+        tag.style.color = ok ? '#4ade80' : '#f87171'; tag.textContent = 'TAKAS ET';
+        row.appendChild(meta); row.appendChild(tag);
+        row.onclick = () => tradeItem(r.id);
+        list.appendChild(row);
+      });
+    }
+    function openNearbyTrader() {
+      if (!state.nearTrader) return;
+      document.getElementById('tradePanel').classList.toggle('open');
+      renderTradeList();
+    }
+
     function renderClanList() {
       const box = document.getElementById('clanList'); if (!box) return;
       box.innerHTML = '';
@@ -1060,12 +1284,14 @@
       state.craftedBuilds[type] -= 1;
       state.structures.push({ x: state.player.x + Math.cos(state.player.dir) * 48, y: state.player.y + Math.sin(state.player.dir) * 48, type, hp: 100 });
       toast(BUILD_NAMES[type] + ' kuruldu'); updateHud(); saveWorld();
+      if (state.storyMode && !state.questFlags.build) { state.questFlags.build = true; showQuest('İlk duvarımı ördüm. Belki burası bir yuva olabilir.', false); }
     }
 
     function openNearbyChest() {
       const ch = state.nearChest; if (!ch || ch.looted) return;
       ch.looted = true; state.wood += 25; state.stone += 20; state.metal += 15; state.ammo += 18; state.diamond += 2;
       toast('Sandık açıldı! +25 Odun, +15 Metal, +18 Mermi, +2 Elmas');
+      if (ch.id === 'wreck' && state.storyMode && !state.questFlags.wreck) { state.questFlags.wreck = true; showQuest('Hatırlıyorum... bu enkaz tanıdık geliyor.', true); }
       document.getElementById('openChestBtn').style.display = 'none';
       updateHud(); saveWorld();
     }
@@ -1084,7 +1310,7 @@
       document.getElementById('clockText').textContent = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
       document.getElementById('tempText').textContent = Math.round(state.temp) + '°C';
       document.getElementById('dayText').textContent = (state.night ? 'Gece ' : 'Gün ') + state.day;
-      document.getElementById('clanText').textContent = state.name + (state.team ? ' [' + state.team + ']' : '');
+      document.getElementById('clanText').textContent = state.name + (state.team ? ' [' + state.team + ']' : '') + (state.mode === 'cloud' ? ' · Hazır Sunucu' : (state.mode === 'room' ? ' · Kod: ' + state.roomCode : ''));
       const wObj = WEATHERS.find(w => w.id === state.weather) || WEATHERS[0];
       document.getElementById('weatherText').textContent = wObj.label;
       const slotNames = ['Balta', 'Kazma', 'Tabanca', 'Pompalı', 'Taramalı', 'Bomba'];
@@ -1099,6 +1325,47 @@
       document.getElementById('shieldStatus').textContent = state.shieldActive ? 'Koruma: AKTİF (Çevrimdışı Korumalı)' : 'Koruma: Kapalı';
     }
 
+    // ---------- ÇOK OYUNCULU (ücretsiz, hesapsız, kod yok — herkes aynı sunucuya otomatik girer) ----------
+    const MQTT_BASE = 'outpostTRgece2026';
+    async function initMultiplayer() {
+      if (state.mode === 'solo') return;
+      state.mqttTopic = state.mode === 'cloud' ? (MQTT_BASE + '/global/presence') : (MQTT_BASE + '/room/' + state.roomCode + '/presence');
+      state.myId = 'pl_' + Math.random().toString(36).slice(2, 9);
+      const PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
+      if (!PahoNS) { toast('Çok oyunculu kütüphanesi yüklenemedi'); return; }
+      try {
+        const client = new PahoNS.Client('broker.hivemq.com', 8884, '/mqtt', 'cl_' + state.myId);
+        client.onConnectionLost = () => {};
+        client.onMessageArrived = (msg) => {
+          try {
+            const d = JSON.parse(msg.payloadString);
+            if (d.id && d.id !== state.myId) state.peers[d.id] = { x: d.x, y: d.y, dir: d.dir, name: (d.name || 'Oyuncu').slice(0, 14), team: d.team || '', moving: !!d.moving, t: performance.now() };
+          } catch (e) {}
+        };
+        client.connect({
+          useSSL: true,
+          timeout: 6,
+          onSuccess: () => {
+            client.subscribe(state.mqttTopic);
+            state.mqttClient = client;
+            toast(state.mode === 'cloud' ? 'Hazır sunucuya bağlandın!' : 'Oda Kodu: ' + state.roomCode);
+            setInterval(() => {
+              if (!state.running || !state.mqttClient) return;
+              const m = new PahoNS.Message(JSON.stringify({ id: state.myId, name: state.name, team: state.team, x: Math.round(state.player.x), y: Math.round(state.player.y), dir: Math.round(state.player.dir * 100) / 100, moving: !!state.player.moving }));
+              m.destinationName = state.mqttTopic;
+              try { state.mqttClient.send(m); } catch (e) {}
+            }, 260);
+            setInterval(() => {
+              const now = performance.now();
+              Object.keys(state.peers).forEach(k => { if (now - state.peers[k].t > 4500) delete state.peers[k]; });
+            }, 2000);
+          },
+          onFailure: () => { toast('Çok oyunculu bağlanamadı, tek oyuncu devam'); }
+        });
+      } catch (e) { toast('Çok oyunculu hata, tek oyuncu devam'); }
+      updateHud();
+    }
+
     // ---------- ANA DÖNGÜ ----------
     let last = performance.now();
     function loop(now) {
@@ -1110,7 +1377,10 @@
     function update(dt) {
       // Zaman ve 4 fazlı gün/gece
       state.timeOfDay += dt * 0.25;
-      if (state.timeOfDay >= 24) { state.timeOfDay -= 24; state.day += 1; }
+      if (state.timeOfDay >= 24) {
+        state.timeOfDay -= 24; state.day += 1;
+        if (state.storyMode && !state.questFlags.night && state.day === 2) { state.questFlags.night = true; showQuest('İlk geceyi atlattım. Belki de hayatta kalabilirim.', false); }
+      }
       state.night = state.timeOfDay >= 20 || state.timeOfDay < 5;
 
       // Hava ve sıcaklık
@@ -1149,6 +1419,9 @@
       state.nearChest = state.chests.find(c => !c.looted && Math.hypot(state.player.x - c.x, state.player.y - c.y) < 58) || null;
       document.getElementById('openChestBtn').style.display = state.nearChest ? 'block' : 'none';
 
+      state.nearTrader = state.traders.find(t => Math.hypot(state.player.x - t.x, state.player.y - t.y) < 60) || null;
+      document.getElementById('traderBtn').style.display = state.nearTrader ? 'block' : 'none';
+
       // Hayvanlar
       for (let i = state.animals.length - 1; i >= 0; i--) {
         const a = state.animals[i];
@@ -1158,11 +1431,13 @@
         if (a.aggr && dp < 200) {
           const dx = state.player.x - a.x, dy = state.player.y - a.y, d = Math.hypot(dx, dy) || 1;
           a.x += (dx / d) * a.sp * dt; a.y += (dy / d) * a.sp * dt;
+          a.face = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 0 : Math.PI) : (dy >= 0 ? Math.PI / 2 : -Math.PI / 2);
           if (dp < a.r + 16) state.player.hp = Math.max(0, state.player.hp - 7 * dt);
         } else {
           if (a.aiT <= 0) { a.vx = (Math.random() - 0.5) * a.sp; a.vy = (Math.random() - 0.5) * a.sp; a.aiT = 2 + Math.random() * 3; }
           a.x = Math.max(-WORLD/2, Math.min(WORLD/2, a.x + a.vx * dt));
           a.y = Math.max(-WORLD/2, Math.min(WORLD/2, a.y + a.vy * dt));
+          if (Math.abs(a.vx) > 1 || Math.abs(a.vy) > 1) a.face = Math.abs(a.vx) >= Math.abs(a.vy) ? (a.vx >= 0 ? 0 : Math.PI) : (a.vy >= 0 ? Math.PI / 2 : -Math.PI / 2);
         }
         if (a.hp <= 0) { state.hunger = Math.min(100, state.hunger + 22); toast('Avlandın! +22 Açlık'); state.animals.splice(i, 1); }
       }
@@ -1175,14 +1450,35 @@
           const ang = Math.random() * 6.28, d = 480 + Math.random() * 180;
           state.zombies.push({ x: Math.cos(ang)*d, y: Math.sin(ang)*d, hp: 40 + state.day*6, maxHp: 40 + state.day*6, size: 15, speed: 58, color: '#65a30d' });
         }
+        if (state.day % 3 === 0 && state.bossSpawnedDay !== state.day && !state.boss) {
+          state.bossSpawnedDay = state.day;
+          const ang = Math.random() * 6.28;
+          state.boss = { x: Math.cos(ang) * 620, y: Math.sin(ang) * 620, hp: 260 + state.day * 20, maxHp: 260 + state.day * 20, size: 34, speed: 42, auraR: 260 };
+          if (state.storyMode && !state.questFlags.boss) { state.questFlags.boss = true; showQuest('O... O canavarı tanıyorum. Annemi son gördüğüm an, oradaydı.', true); }
+          else toast('DEV BİR CANAVAR YAKLAŞIYOR!');
+        }
+      } else if (state.boss) {
+        state.boss = null; // gün doğunca canavar geri çekilir
       }
       state.zombies.forEach(z => {
         const dx = state.player.x - z.x, dy = state.player.y - z.y, d = Math.hypot(dx, dy) || 1;
-        z.x += (dx / d) * z.speed * dt; z.y += (dy / d) * z.speed * dt;
+        const buffed = state.boss && Math.hypot(state.boss.x - z.x, state.boss.y - z.y) < state.boss.auraR;
+        const sp = z.speed * (buffed ? 1.4 : 1);
+        z.x += (dx / d) * sp * dt; z.y += (dy / d) * sp * dt;
         if (d < z.size + 18) state.player.hp = Math.max(0, state.player.hp - 10 * dt);
         if (Math.hypot(z.x, z.y) < z.size + 36 && !state.shieldActive) state.houseHp = Math.max(0, state.houseHp - 8 * dt);
       });
       state.zombies = state.zombies.filter(z => z.hp > 0);
+      if (state.boss) {
+        const b = state.boss, dx = state.player.x - b.x, dy = state.player.y - b.y, d = Math.hypot(dx, dy) || 1;
+        b.x += (dx / d) * b.speed * dt; b.y += (dy / d) * b.speed * dt;
+        if (d < b.size + 20) state.player.hp = Math.max(0, state.player.hp - 22 * dt);
+        if (b.hp <= 0) {
+          state.boss = null;
+          if (state.storyMode && !state.questFlags.bossDown) { state.questFlags.bossDown = true; showQuest('Canavar düştü. Ama kalbimdeki karanlık hâlâ orada... en azından bugün değil.', false); }
+          else toast('Canavarı yendin!');
+        }
+      }
 
       // Mermiler
       for (let i = state.bullets.length - 1; i >= 0; i--) {
@@ -1196,12 +1492,73 @@
       updateHud();
     }
 
+    const SKY_STOPS = [
+      { t: 0,  top: '#060b1a', bot: '#182a4a' },
+      { t: 5,  top: '#17243f', bot: '#6a4a6e' },
+      { t: 7,  top: '#ff9a76', bot: '#ffe08a' },
+      { t: 9,  top: '#8ec9f0', bot: '#cfe9ff' },
+      { t: 17, top: '#5fa8d3', bot: '#ffcf8a' },
+      { t: 19, top: '#ff6a3d', bot: '#ffcf8a' },
+      { t: 20, top: '#17243f', bot: '#2a2040' },
+      { t: 24, top: '#060b1a', bot: '#182a4a' }
+    ];
+    function hexToRgb(h) { h = h.replace('#', ''); return [parseInt(h.substr(0,2),16), parseInt(h.substr(2,2),16), parseInt(h.substr(4,2),16)]; }
+    function lerpColor(a, b, k) {
+      const pa = hexToRgb(a), pb = hexToRgb(b);
+      return `rgb(${Math.round(pa[0]+(pb[0]-pa[0])*k)},${Math.round(pa[1]+(pb[1]-pa[1])*k)},${Math.round(pa[2]+(pb[2]-pa[2])*k)})`;
+    }
+    function getSkyColors(t) {
+      for (let i = 0; i < SKY_STOPS.length - 1; i++) {
+        const a = SKY_STOPS[i], b = SKY_STOPS[i+1];
+        if (t >= a.t && t <= b.t) { const k = (t - a.t) / (b.t - a.t); return { top: lerpColor(a.top, b.top, k), bot: lerpColor(a.bot, b.bot, k) }; }
+      }
+      return { top: SKY_STOPS[0].top, bot: SKY_STOPS[0].bot };
+    }
+    function nightFactor(t) {
+      if (t >= 7 && t <= 17) return 0;
+      if (t < 5 || t >= 20) return 1;
+      if (t < 7) return 1 - (t - 5) / 2;
+      return (t - 17) / 3;
+    }
+
     function render(animBase) {
       const camX = state.cam.x - viewW / 2, camY = state.cam.y - viewH / 2;
-      const bg = state.timeOfDay < 5 || state.timeOfDay >= 20 ? '#182436' : state.timeOfDay < 9 ? '#3d4f3f' : state.timeOfDay < 17 ? '#2d4d34' : '#4a3f3a';
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, viewW, viewH);
+      const sky = getSkyColors(state.timeOfDay);
+      const grad = ctx.createLinearGradient(0, 0, 0, viewH);
+      grad.addColorStop(0, sky.top); grad.addColorStop(1, sky.bot);
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, viewW, viewH);
+
+      const nf = nightFactor(state.timeOfDay);
+      if (!state.stars.length) { for (let i = 0; i < 70; i++) state.stars.push({ x: Math.random(), y: Math.random() * 0.55, r: Math.random() * 1.4 + 0.4, ph: Math.random() * 6.28 }); }
+      if (nf > 0.02) {
+        ctx.save();
+        state.stars.forEach(s => {
+          ctx.globalAlpha = nf * (0.55 + 0.45 * Math.sin(animBase * 2 + s.ph));
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(s.x * viewW, s.y * viewH, s.r, 0, 7); ctx.fill();
+        });
+        ctx.restore();
+      }
+      if (nf < 0.98) {
+        const p = Math.min(1, Math.max(0, (state.timeOfDay - 5) / 14));
+        const sx = viewW * p, sy = viewH * 0.1 + (1 - Math.sin(Math.PI * p)) * viewH * 0.1;
+        ctx.save(); ctx.globalAlpha = 1 - nf;
+        ctx.fillStyle = 'rgba(253,224,71,0.35)'; ctx.beginPath(); ctx.arc(sx, sy, 46, 0, 7); ctx.fill();
+        drawItemIcon(ctx, 'sun', sx, sy, 56);
+        ctx.restore();
+      }
+      if (nf > 0.02) {
+        const mt = state.timeOfDay >= 18 ? state.timeOfDay - 18 : state.timeOfDay + 6;
+        const p = Math.min(1, Math.max(0, mt / 11));
+        const mx = viewW * p, my = viewH * 0.08 + (1 - Math.sin(Math.PI * p)) * viewH * 0.08;
+        ctx.save(); ctx.globalAlpha = nf;
+        ctx.fillStyle = 'rgba(226,232,240,0.28)'; ctx.beginPath(); ctx.arc(mx, my, 38, 0, 7); ctx.fill();
+        drawItemIcon(ctx, 'moon', mx, my, 48);
+        ctx.restore();
+      }
 
       ctx.save(); ctx.translate(-camX, -camY);
+      drawPaths();
       drawWreckage();
       state.rocks.forEach(r => drawItemIcon(ctx, 'stone', r.x, r.y, r.r * 2));
       state.metals.forEach(m => drawItemIcon(ctx, 'metal', m.x, m.y, 26));
@@ -1215,29 +1572,25 @@
       drawItemIcon(ctx, 'house', 0, -6, 52);
 
       state.structures.forEach(s => drawItemIcon(ctx, s.type === 'wood' ? 'wallWood' : s.type === 'stone' ? 'wallStone' : s.type, s.x, s.y, 32));
+      state.traders.forEach(t => drawTrader(t));
       state.animals.forEach(a => drawAnimal(a, animBase));
       state.zombies.forEach(z => drawZombie(z, animBase));
+      if (state.boss) drawBoss(state.boss, animBase);
       state.bullets.forEach(b => drawItemIcon(ctx, 'ammo', b.x, b.y, 12));
-      Object.values(state.peers).forEach(pr => {
-        if (Date.now() - pr.ts > 10000) return;
-        drawPerson(pr.x, pr.y, pr.dir || 0, pr.team ? '#a855f7' : '#f59e0b', animBase, pr.name || 'Arkadaş');
+      drawPerson(state.player.x, state.player.y, state.player.dir, state.team ? '#3b82f6' : state.customColor, state.player.moving ? animBase : 0, state.name, state.torchOn);
+      Object.values(state.peers).forEach(p => {
+        if (performance.now() - p.t > 3000) return;
+        drawPerson(p.x, p.y, p.dir, p.team ? '#f472b6' : '#f59e0b', p.moving ? animBase : 0, p.name, false);
       });
-      drawPerson(state.player.x, state.player.y, state.player.dir, state.team ? '#3b82f6' : '#22c55e', state.player.moving ? animBase : 0, state.name);
 
-      state.trees.forEach(t => {
-        ctx.save(); ctx.translate(t.x, t.y);
-        ctx.fillStyle = t.hitFlash > 0 ? '#bbf7d0' : '#2f5e3b';
-        ctx.beginPath(); ctx.arc(0, 0, t.r, 0, 7); ctx.fill();
-        ctx.strokeStyle = '#14331d'; ctx.lineWidth = 2; ctx.stroke();
-        ctx.restore();
-      });
+      state.trees.forEach(t => drawTree(t));
       ctx.restore();
 
       if (state.night) {
         lightCtx.clearRect(0, 0, viewW, viewH);
-        lightCtx.fillStyle = 'rgba(6, 12, 24, 0.58)'; lightCtx.fillRect(0, 0, viewW, viewH);
+        lightCtx.fillStyle = 'rgba(2, 3, 7, 0.96)'; lightCtx.fillRect(0, 0, viewW, viewH);
         lightCtx.save(); lightCtx.globalCompositeOperation = 'destination-out';
-        const px = state.player.x - camX, py = state.player.y - camY, vr = state.torchOn ? 330 : 185;
+        const px = state.player.x - camX, py = state.player.y - camY, vr = state.torchOn ? 300 : 140;
         const g = lightCtx.createRadialGradient(px, py, 0, px, py, vr);
         g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
         lightCtx.fillStyle = g; lightCtx.beginPath(); lightCtx.arc(px, py, vr, 0, 7); lightCtx.fill();
@@ -1257,17 +1610,23 @@
       if (k === 't') { state.buildIdx = (state.buildIdx + 1) % BUILD_TYPES.length; toast('Yapı: ' + BUILD_NAMES[BUILD_TYPES[state.buildIdx]]); }
       if (k === 'c') { document.getElementById('craftPanel').classList.toggle('open'); renderCraftList(); }
       if (k === 'e') openNearbyChest();
+      if (k === 'r') openNearbyTrader();
       if (k === 'f') { if (state.torchOn) state.torchOn = false; else if (state.wood >= 2) { state.wood -= 2; state.torchOn = true; } }
     });
     window.addEventListener('keyup', e => { state.keys[e.key.toLowerCase()] = false; });
 
-    document.getElementById('actionBtn').addEventListener('pointerdown', e => { e.preventDefault(); state.mouseDown = true; doAction(); });
-    window.addEventListener('pointerup', () => { state.mouseDown = false; });
+    let actionTimer = null;
+    document.getElementById('actionBtn').addEventListener('pointerdown', e => {
+      e.preventDefault(); state.mouseDown = true; doAction();
+      clearInterval(actionTimer); actionTimer = setInterval(doAction, 110);
+    });
+    window.addEventListener('pointerup', () => { state.mouseDown = false; clearInterval(actionTimer); });
+    window.addEventListener('pointercancel', () => { state.mouseDown = false; clearInterval(actionTimer); });
     document.getElementById('buildBtn').addEventListener('pointerdown', e => { e.preventDefault(); placeStructure(); });
     document.getElementById('cycleBtn').addEventListener('pointerdown', e => { e.preventDefault(); state.buildIdx = (state.buildIdx + 1) % BUILD_TYPES.length; toast('Yapı: ' + BUILD_NAMES[BUILD_TYPES[state.buildIdx]]); });
     document.getElementById('craftBtn').addEventListener('pointerdown', e => { e.preventDefault(); document.getElementById('craftPanel').classList.toggle('open'); renderCraftList(); });
-    document.getElementById('torchBtn').addEventListener('pointerdown', e => { e.preventDefault(); if (state.torchOn) state.torchOn = false; else if (state.wood >= 2) { state.wood -= 2; state.torchOn = true; } });
     document.getElementById('openChestBtn').addEventListener('click', openNearbyChest);
+    document.getElementById('traderBtn').addEventListener('click', openNearbyTrader);
 
     const joyZone = document.getElementById('joyZone'), joyKnob = document.getElementById('joyKnob');
     let joyActive = false;
@@ -1295,6 +1654,42 @@
       state.diamond -= 30; state.shieldActive = true; toast('Üs koruması AKTİF!'); updateHud(); saveWorld();
     });
 
+    function hashPass(p) { let h = 0; for (let i = 0; i < p.length; i++) h = (h * 31 + p.charCodeAt(i)) >>> 0; return h.toString(36); }
+    document.getElementById('accRegisterBtn').addEventListener('click', () => {
+      const u = (document.getElementById('accUser').value || '').trim().slice(0, 16);
+      const p = document.getElementById('accPass').value || '';
+      const st = document.getElementById('accStatus');
+      if (!u || !p) { st.textContent = 'Kullanıcı adı ve şifre gir'; return; }
+      const users = JSON.parse(localStorage.getItem('outpost_users') || '{}');
+      if (users[u]) { st.textContent = 'Bu kullanıcı adı zaten alınmış'; return; }
+      users[u] = hashPass(p); localStorage.setItem('outpost_users', JSON.stringify(users));
+      document.getElementById('nameInput').value = u;
+      st.textContent = 'Kayıt tamam! Hoş geldin ' + u;
+    });
+    document.getElementById('accLoginBtn').addEventListener('click', () => {
+      const u = (document.getElementById('accUser').value || '').trim().slice(0, 16);
+      const p = document.getElementById('accPass').value || '';
+      const st = document.getElementById('accStatus');
+      const users = JSON.parse(localStorage.getItem('outpost_users') || '{}');
+      if (users[u] && users[u] === hashPass(p)) { document.getElementById('nameInput').value = u; st.textContent = 'Giriş başarılı, hoş geldin ' + u; }
+      else st.textContent = 'Kullanıcı adı veya şifre yanlış';
+    });
+    const PLAYER_COLORS = ['#22c55e', '#3b82f6', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4'];
+    const colorRow = document.getElementById('colorRow');
+    PLAYER_COLORS.forEach(c => {
+      const sw = document.createElement('button');
+      sw.style.cssText = 'width:30px;height:30px;border-radius:50%;cursor:pointer;background:' + c + ';border:3px solid ' + (c === state.customColor ? '#fff' : 'transparent') + ';';
+      sw.onclick = () => { state.customColor = c; Array.from(colorRow.children).forEach(ch => ch.style.borderColor = 'transparent'); sw.style.borderColor = '#fff'; };
+      colorRow.appendChild(sw);
+    });
+
+    document.getElementById('storyToggleBtn').addEventListener('click', () => {
+      state.storyMode = !state.storyMode;
+      const btn = document.getElementById('storyToggleBtn');
+      btn.classList.toggle('active', state.storyMode);
+      btn.textContent = '📖 Hikaye Modu: ' + (state.storyMode ? 'AÇIK' : 'KAPALI');
+    });
+
     const modeBtns = { solo: document.getElementById('modeSolo'), room: document.getElementById('modeRoom'), cloud: document.getElementById('modeCloud') };
     Object.entries(modeBtns).forEach(([m, btn]) => btn.addEventListener('click', () => {
       state.mode = m; Object.values(modeBtns).forEach(b => b.classList.remove('active')); btn.classList.add('active');
@@ -1303,37 +1698,25 @@
     document.getElementById('startBtn').addEventListener('click', () => {
       if (document.activeElement?.blur) document.activeElement.blur();
       state.name = (document.getElementById('nameInput').value || 'Oyuncu').trim().slice(0, 14);
-      const rc = (document.getElementById('roomCodeInput').value || '').trim().slice(0, 32);
-      state.roomCode = state.mode === 'solo'
-        ? (rc || 'SOLO-1')
-        : state.mode === 'cloud'
-        ? (rc || 'GLOBAL-' + Math.floor(1000 + Math.random() * 9000))
-        : (rc || 'TR-' + Math.floor(1000 + Math.random() * 9000));
+      const rc = (document.getElementById('roomCodeInput').value || '').trim().slice(0, 40);
+      if (state.mode === 'solo') state.roomCode = rc || 'SOLO-1';
+      else if (state.mode === 'cloud') state.roomCode = 'GLOBAL';
+      else state.roomCode = rc || ('ODA-' + Math.random().toString(36).slice(2, 7).toUpperCase());
       document.getElementById('menuOverlay').style.display = 'none';
-      start3DIntro(() => {
-        document.getElementById('hud').style.display = 'block';
-        resizeCanvas(); initHudIcons(); generateWorld(); loadWorld(); renderCraftList();
-        initP2P();
-        updateMpHud();
-        setInterval(broadcastPos, 100);
-        setInterval(saveWorld, 8000);
-        state.running = true; updateHud();
-        toast('Dünya: ' + state.roomCode + ' · Slotlar boş, Craft ile üret!');
-      });
-    });
-
-    const mpPillEl = document.getElementById('mpHudPill');
-    if (mpPillEl) mpPillEl.addEventListener('click', () => {
-      const ta = document.createElement('textarea');
-      ta.value = state.roomCode;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); toast('Oda kodu kopyalandı: ' + state.roomCode); } catch (e) {}
-      document.body.removeChild(ta);
+      function beginGame() {
+        start3DIntro(() => {
+          document.getElementById('hud').style.display = 'block';
+          resizeCanvas(); initHudIcons(); generateWorld(); loadWorld(); renderCraftList();
+          setInterval(saveWorld, 8000);
+          state.running = true; updateHud();
+          toast('Dünya: ' + state.roomCode + ' · Slotlar boş, Craft ile üret!');
+          initMultiplayer();
+        });
+      }
+      if (state.storyMode) playStorySequence(beginGame); else beginGame();
     });
 
     requestAnimationFrame(loop);
   </script>
 </body>
 </html>
-```
