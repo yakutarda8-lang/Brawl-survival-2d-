@@ -383,7 +383,7 @@
     }
     .menu-card h1 { margin: 0 0 8px; font-size: 21px; color: #dcfce7; }
     .menu-card p { margin: 0 0 14px; color: #94a3b8; font-size: 12px; line-height: 1.45; }
-    .menu-card input {
+    .menu-card input, .menu-card select {
       width: 100%; padding: 10px 12px; border-radius: 10px;
       border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(0, 0, 0, 0.32);
       color: #fff; margin-bottom: 9px; font-size: 13px;
@@ -537,7 +537,7 @@
   <div id="menuOverlay">
     <div class="menu-card">
       <h1>Outpost: Gün/Gece Savunma</h1>
-      <p>Tek oyunculu, oda kodlu veya hazır sunucu (Claude) ile oyna. Dünya koduna göre evin ve eşyaların kaydedilir.</p>
+      <p>Tek oyunculu, oda kodlu veya gerçek hazır sunucular ile oyna. Arkadaşınla aynı sunucu ve oda kodunu seç.</p>
       <div style="display:flex;gap:6px;margin-bottom:6px;">
         <input id="accUser" placeholder="Kullanıcı adı" maxlength="16" style="flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.32);color:#fff;font-size:12px;user-select:text;-webkit-user-select:text;" />
         <input id="accPass" type="password" placeholder="Şifre" maxlength="20" style="flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.32);color:#fff;font-size:12px;user-select:text;-webkit-user-select:text;" />
@@ -549,7 +549,12 @@
       <div id="accStatus" style="font-size:10px;color:#94a3b8;margin-bottom:10px;">Hesap bu cihazda saklanır (sunucu yok)</div>
       <div id="colorRow" style="display:flex;gap:8px;justify-content:center;margin-bottom:10px;"></div>
       <input id="nameInput" placeholder="İsmin" maxlength="14" />
-      <input id="roomCodeInput" placeholder="Sadece 'Oda Kodu' için — boşsa otomatik kod üretilir" maxlength="40" />
+      <select id="serverSelect" title="Hazır Sunucu">
+        <option value="hivemq">Hazır Sunucu 1: HiveMQ Public (EU/TR - 8884)</option>
+        <option value="emqx">Hazır Sunucu 2: EMQX Public (Global - 8084)</option>
+        <option value="mosquitto">Hazır Sunucu 3: Mosquitto Test (EU - 8081)</option>
+      </select>
+      <input id="roomCodeInput" placeholder="Oda Kodu (arkadaşınla aynı kodu yaz)" maxlength="40" />
       <div class="mode-select">
         <button class="mode-btn active" id="modeSolo">Tek Oyunculu</button>
         <button class="mode-btn" id="modeRoom">Oda Kodu</button>
@@ -622,7 +627,6 @@
       { id: 'fire', name: 'Kamp Ateşi', icon: 'fire', cost: { wood: 8 }, grantBuild: 'fire' },
       { id: 'turret', name: 'Otomatik Taret', icon: 'turret', cost: { metal: 12, stone: 5 }, grantBuild: 'turret' }
     ];
-    // 60 eşyaya tamamla
     const EXTRA_TYPES = ['axe','pickaxe','pistol','shotgun','rifle','wallWood','wallStone','trap','fire','turret','ammo','health','metal','diamond'];
     for (let i = CRAFT_RECIPES.length + 1; i <= 60; i++) {
       CRAFT_RECIPES.push({
@@ -673,6 +677,7 @@
 
     const state = {
       running: false, name: 'Oyuncu', team: '', mode: 'solo', roomCode: 'SOLO-1',
+      serverKey: 'hivemq', netStatus: 'Kapalı', activeBrokerLabel: '',
       clans: ['Gölge', 'Bozkurt', 'Kızıl'], shieldActive: false,
       slot: 0, buildIdx: 0, day: 1, timeOfDay: 8, night: false,
       temp: 18, hunger: 100, thirst: 100,
@@ -687,7 +692,7 @@
       zombies: [], animals: [], bullets: [], particles: [], drops: [],
       wreckage: { x: 260, y: -180 },
       keys: {}, joyVec: { x: 0, y: 0 }, mouseDown: false, lastShot: 0, spawnTimer: 0, nearChest: null,
-      peers: {}, stars: [], paths: [], mqttTopic: '', mqttClient: null, myId: '', storyMode: true,
+      peers: {}, stars: [], paths: [], mqttTopic: '', mqttClient: null, mqttConnected: false, myId: '', storyMode: true,
       customColor: '#22c55e', questFlags: { wreck: false, build: false, night: false, boss: false, bossDown: false },
       traders: [], nearTrader: null, boss: null, bossSpawnedDay: 0
     };
@@ -760,12 +765,10 @@
         const x = (rng() - 0.5) * WORLD, y = (rng() - 0.5) * WORLD;
         state.loot.push({ x, y, kind: i % 2 === 0 ? 'ammo' : 'health' });
       }
-      // Enkaz sandığı + diğer nadir sandıklar
       state.chests.push({ id: 'wreck', x: state.wreckage.x + 55, y: state.wreckage.y + 45, looted: false });
       for (let i = 0; i < 5; i++) {
         state.chests.push({ id: 'c' + i, x: (rng() - 0.5) * WORLD * 0.8, y: (rng() - 0.5) * WORLD * 0.8, looted: false });
       }
-      // 60 Hayvan (zararsız ve saldırgan)
       const kinds = [
         { kind: 'deer', col: '#a16207', r: 13, aggr: false, hp: 35, sp: 65 },
         { kind: 'sheep', col: '#e2e8f0', r: 11, aggr: false, hp: 25, sp: 45 },
@@ -782,7 +785,6 @@
         });
       }
 
-      // Tüccarlar
       state.traders = [];
       for (let i = 0; i < 3; i++) {
         const ang = (i / 3) * 6.28 + 0.5;
@@ -790,7 +792,6 @@
       }
       state.boss = null; state.bossSpawnedDay = 0;
 
-      // Patikalı toprak yollar: üsten dışarı doğru
       state.paths = [];
       const pathCount = 6;
       for (let i = 0; i < pathCount; i++) {
@@ -806,7 +807,7 @@
       }
     }
 
-    // ---------- HİKAYE MODU (trajik, konuşma balonlu animasyon) ----------
+    // ---------- HİKAYE MODU ----------
     const STORY_LINES = [
       { t: 'Dünya sustu... Önce haberler kesildi, sonra ışıklar, sonra sesler.', sad: false },
       { t: 'Ailemi alan şey insana benzemiyordu. Devasa, nefesi bile toprağı titretiyordu.', sad: true },
@@ -870,7 +871,7 @@
       const pc = document.getElementById('questPortrait').getContext('2d');
       pc.clearRect(0, 0, 34, 34);
       pc.fillStyle = '#e8bb8d'; pc.beginPath(); pc.arc(17, 18, 14, 0, 7); pc.fill();
-      pc.fillStyle = '#1e293b'; pc.beginPath(); pc.arc(12, 16, 1.6, 0, 7); pc.arc(22, 16, 1.6, 0, 7); pc.fill();
+      pc.fillStyle = '#1e293b'; pc.beginPath(); pc.arc(12, 16, 1.6, 0, 7); pc.arc(22, 16, 1.6, 0, 7); c.fill();
       pc.strokeStyle = '#1e293b'; pc.lineWidth = 1.4;
       pc.beginPath(); if (sad) { pc.moveTo(12, 24); pc.quadraticCurveTo(17, 20, 22, 24); } else { pc.moveTo(12, 22); pc.quadraticCurveTo(17, 26, 22, 22); }
       pc.stroke();
@@ -880,7 +881,7 @@
       questTimer = setTimeout(() => pop.classList.remove('show'), 4200);
     }
 
-    // ---------- 3D UÇAK İNTROSU (YAĞMUR + ŞİMŞEK + ALARM + DİKLEMESİNE DÜŞÜŞ) ----------
+    // ---------- 3D UÇAK İNTROSU ----------
     let introCleanup = null;
     function playAlarmBeep() {
       try {
@@ -997,7 +998,6 @@
       ctx.beginPath(); ctx.moveTo(-9, -2 - bob); ctx.lineTo(-9 - sw * 0.6, 8 - bob * 0.3); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(9, -2 - bob); ctx.lineTo(9 + sw * 0.6, 8 - bob * 0.3); ctx.stroke();
       ctx.fillStyle = '#e8bb8d'; ctx.beginPath(); ctx.arc(0, -10 - bob, 8, 0, 7); ctx.fill();
-      // Yüz
       const fx = Math.cos(dir) * 3.2, fy = Math.sin(dir) * 3.2 - 10 - bob;
       ctx.fillStyle = '#1e293b';
       ctx.beginPath(); ctx.arc(fx + Math.cos(dir + 1.2) * 3, fy + Math.sin(dir + 1.2) * 3, 1.3, 0, 7); ctx.fill();
@@ -1136,7 +1136,6 @@
       const p = state.player, rx = p.x + Math.cos(p.dir) * 44, ry = p.y + Math.sin(p.dir) * 44;
       const now = performance.now();
       if (!state.unlockedSlots[state.slot]) {
-        // Çıplak el: kaynak toplarken yavaş, ama canlıya vuruşta daha hızlı tepki verir
         let hitEnemy = false;
         state.zombies.forEach(z => { if (Math.hypot(rx - z.x, ry - z.y) < z.size + 30) { z.hp -= 4; hitEnemy = true; } });
         state.animals.forEach(a => { if (Math.hypot(rx - a.x, ry - a.y) < a.r + 30) { a.hp -= 4; a.hitFlash = 0.14; hitEnemy = true; } });
@@ -1193,7 +1192,6 @@
           state.bullets.push({ x: p.x + Math.cos(a) * 18, y: p.y + Math.sin(a) * 18, vx: Math.cos(a) * 520, vy: Math.sin(a) * 520, life: 1.0, dmg: cfg.dmg });
         }
       }
-      // Yakın dövüş hasarı
       state.zombies.forEach(z => { if (Math.hypot(rx - z.x, ry - z.y) < z.size + 24) z.hp -= 16; });
       state.animals.forEach(a => { if (Math.hypot(rx - a.x, ry - a.y) < a.r + 24) { a.hp -= 16; a.hitFlash = 0.14; } });
       updateHud();
@@ -1310,7 +1308,8 @@
       document.getElementById('clockText').textContent = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
       document.getElementById('tempText').textContent = Math.round(state.temp) + '°C';
       document.getElementById('dayText').textContent = (state.night ? 'Gece ' : 'Gün ') + state.day;
-      document.getElementById('clanText').textContent = state.name + (state.team ? ' [' + state.team + ']' : '') + (state.mode === 'cloud' ? ' · Hazır Sunucu' : (state.mode === 'room' ? ' · Kod: ' + state.roomCode : ''));
+      const netTag = state.mode === 'solo' ? '' : ` · ${state.netStatus}${state.activeBrokerLabel ? ' (' + state.activeBrokerLabel + ')' : ''}`;
+      document.getElementById('clanText').textContent = state.name + (state.team ? ' [' + state.team + ']' : '') + (state.mode === 'cloud' ? ' · Hazır Sunucu' : (state.mode === 'room' ? ' · Kod: ' + state.roomCode : '')) + netTag;
       const wObj = WEATHERS.find(w => w.id === state.weather) || WEATHERS[0];
       document.getElementById('weatherText').textContent = wObj.label;
       const slotNames = ['Balta', 'Kazma', 'Tabanca', 'Pompalı', 'Taramalı', 'Bomba'];
@@ -1325,44 +1324,136 @@
       document.getElementById('shieldStatus').textContent = state.shieldActive ? 'Koruma: AKTİF (Çevrimdışı Korumalı)' : 'Koruma: Kapalı';
     }
 
-    // ---------- ÇOK OYUNCULU (ücretsiz, hesapsız, kod yok — herkes aynı sunucuya otomatik girer) ----------
+    // ---------- GERÇEK HAZIR SUNUCULAR (MULTI-BROKER MQTT + OTOMATİK YEDEK GEÇİŞ) ----------
     const MQTT_BASE = 'outpostTRgece2026';
-    async function initMultiplayer() {
-      if (state.mode === 'solo') return;
-      state.mqttTopic = state.mode === 'cloud' ? (MQTT_BASE + '/global/presence') : (MQTT_BASE + '/room/' + state.roomCode + '/presence');
-      state.myId = 'pl_' + Math.random().toString(36).slice(2, 9);
-      const PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
-      if (!PahoNS) { toast('Çok oyunculu kütüphanesi yüklenemedi'); return; }
+    const MULTIPLAYER_BROKERS = {
+      hivemq: [
+        { label: 'HiveMQ', host: 'broker.hivemq.com', port: 8884, path: '/mqtt' },
+        { label: 'EMQX', host: 'broker.emqx.io', port: 8084, path: '/mqtt' },
+        { label: 'Mosquitto', host: 'test.mosquitto.org', port: 8081, path: '/mqtt' }
+      ],
+      emqx: [
+        { label: 'EMQX', host: 'broker.emqx.io', port: 8084, path: '/mqtt' },
+        { label: 'HiveMQ', host: 'broker.hivemq.com', port: 8884, path: '/mqtt' },
+        { label: 'Mosquitto', host: 'test.mosquitto.org', port: 8081, path: '/mqtt' }
+      ],
+      mosquitto: [
+        { label: 'Mosquitto', host: 'test.mosquitto.org', port: 8081, path: '/mqtt' },
+        { label: 'HiveMQ', host: 'broker.hivemq.com', port: 8884, path: '/mqtt' },
+        { label: 'EMQX', host: 'broker.emqx.io', port: 8084, path: '/mqtt' }
+      ]
+    };
+
+    let mqttLoopStarted = false;
+    function connectBrokerList(PahoNS, list, idx) {
+      if (idx >= list.length) {
+        state.mqttConnected = false;
+        state.netStatus = 'Bağlantı yok';
+        updateHud();
+        toast('Tüm hazır sunuculara ulaşılamadı, tekrar deneniyor...');
+        setTimeout(() => { if (state.running && state.mode !== 'solo') initMultiplayer(); }, 5000);
+        return;
+      }
+      const br = list[idx];
+      state.netStatus = 'Bağlanıyor';
+      state.activeBrokerLabel = br.label;
+      updateHud();
+
       try {
-        const client = new PahoNS.Client('broker.hivemq.com', 8884, '/mqtt', 'cl_' + state.myId);
-        client.onConnectionLost = () => {};
+        const clientId = 'cl_' + state.myId + '_' + Math.random().toString(36).slice(2, 5);
+        const client = new PahoNS.Client(br.host, br.port, br.path, clientId);
+        client.onConnectionLost = (resp) => {
+          state.mqttConnected = false;
+          state.netStatus = 'Yeniden bağlanıyor';
+          updateHud();
+          if (state.running && state.mode !== 'solo') {
+            setTimeout(() => connectBrokerList(PahoNS, list, (idx + 1) % list.length), 1500);
+          }
+        };
         client.onMessageArrived = (msg) => {
           try {
             const d = JSON.parse(msg.payloadString);
-            if (d.id && d.id !== state.myId) state.peers[d.id] = { x: d.x, y: d.y, dir: d.dir, name: (d.name || 'Oyuncu').slice(0, 14), team: d.team || '', moving: !!d.moving, t: performance.now() };
+            if (d.id && d.id !== state.myId) {
+              state.peers[d.id] = {
+                x: d.x, y: d.y, dir: d.dir,
+                name: (d.name || 'Oyuncu').slice(0, 14),
+                team: d.team || '', moving: !!d.moving,
+                t: performance.now()
+              };
+            }
           } catch (e) {}
         };
         client.connect({
           useSSL: true,
-          timeout: 6,
+          timeout: 5,
+          keepAliveInterval: 20,
+          cleanSession: true,
           onSuccess: () => {
-            client.subscribe(state.mqttTopic);
             state.mqttClient = client;
-            toast(state.mode === 'cloud' ? 'Hazır sunucuya bağlandın!' : 'Oda Kodu: ' + state.roomCode);
-            setInterval(() => {
-              if (!state.running || !state.mqttClient) return;
-              const m = new PahoNS.Message(JSON.stringify({ id: state.myId, name: state.name, team: state.team, x: Math.round(state.player.x), y: Math.round(state.player.y), dir: Math.round(state.player.dir * 100) / 100, moving: !!state.player.moving }));
-              m.destinationName = state.mqttTopic;
-              try { state.mqttClient.send(m); } catch (e) {}
-            }, 260);
-            setInterval(() => {
-              const now = performance.now();
-              Object.keys(state.peers).forEach(k => { if (now - state.peers[k].t > 4500) delete state.peers[k]; });
-            }, 2000);
+            state.mqttConnected = true;
+            state.netStatus = 'Bağlı';
+            state.activeBrokerLabel = br.label;
+            try { client.subscribe(state.mqttTopic, { qos: 0 }); } catch (e) {}
+            updateHud();
+            toast(state.mode === 'cloud'
+              ? `Hazır sunucu bağlı (${br.label})`
+              : `Oda ${state.roomCode} · ${br.label}`);
           },
-          onFailure: () => { toast('Çok oyunculu bağlanamadı, tek oyuncu devam'); }
+          onFailure: () => {
+            connectBrokerList(PahoNS, list, idx + 1);
+          }
         });
-      } catch (e) { toast('Çok oyunculu hata, tek oyuncu devam'); }
+      } catch (e) {
+        connectBrokerList(PahoNS, list, idx + 1);
+      }
+    }
+
+    async function initMultiplayer() {
+      if (state.mode === 'solo') return;
+      const roomKey = (state.roomCode || 'GLOBAL').toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
+      state.mqttTopic = state.mode === 'cloud'
+        ? `${MQTT_BASE}/global/${state.serverKey}/presence`
+        : `${MQTT_BASE}/room/${roomKey}/presence`;
+      if (!state.myId) state.myId = 'pl_' + Math.random().toString(36).slice(2, 9);
+
+      const PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
+      if (!PahoNS) {
+        state.netStatus = 'MQTT yok';
+        toast('Çok oyunculu kütüphanesi yüklenemedi');
+        updateHud();
+        return;
+      }
+
+      const list = MULTIPLAYER_BROKERS[state.serverKey] || MULTIPLAYER_BROKERS.hivemq;
+      connectBrokerList(PahoNS, list, 0);
+
+      if (!mqttLoopStarted) {
+        mqttLoopStarted = true;
+        setInterval(() => {
+          if (!state.running || state.mode === 'solo' || !state.mqttClient || !state.mqttConnected) return;
+          try {
+            const payload = JSON.stringify({
+              id: state.myId,
+              name: state.name,
+              team: state.team,
+              x: Math.round(state.player.x),
+              y: Math.round(state.player.y),
+              dir: Math.round(state.player.dir * 100) / 100,
+              moving: !!state.player.moving
+            });
+            const m = new PahoNS.Message(payload);
+            m.destinationName = state.mqttTopic;
+            state.mqttClient.send(m);
+          } catch (e) {
+            state.mqttConnected = false;
+          }
+        }, 220);
+
+        setInterval(() => {
+          const now = performance.now();
+          Object.keys(state.peers).forEach(k => { if (now - state.peers[k].t > 5500) delete state.peers[k]; });
+        }, 2000);
+      }
       updateHud();
     }
 
@@ -1375,7 +1466,6 @@
     }
 
     function update(dt) {
-      // Zaman ve 4 fazlı gün/gece
       state.timeOfDay += dt * 0.25;
       if (state.timeOfDay >= 24) {
         state.timeOfDay -= 24; state.day += 1;
@@ -1383,7 +1473,6 @@
       }
       state.night = state.timeOfDay >= 20 || state.timeOfDay < 5;
 
-      // Hava ve sıcaklık
       state.weatherTimer -= dt;
       if (state.weatherTimer <= 0) {
         state.weather = WEATHERS[Math.floor(Math.random() * WEATHERS.length)].id;
@@ -1392,12 +1481,10 @@
       const targetTemp = state.weather === 'snow' ? -2 : state.weather === 'heat' ? 35 : state.weather === 'rain' ? 12 : state.night ? 7 : 20;
       state.temp += (targetTemp - state.temp) * dt * 0.1;
 
-      // Açlık / Susuzluk
       state.hunger = Math.max(0, state.hunger - 0.35 * dt);
       state.thirst = Math.max(0, state.thirst - (state.weather === 'heat' ? 0.7 : 0.42) * dt);
       if (state.hunger <= 0 || state.thirst <= 0) state.player.hp = Math.max(0, state.player.hp - 1.2 * dt);
 
-      // Hareket (WASD / Ok / Joystick)
       let mx = state.joyVec.x, my = state.joyVec.y;
       if (state.keys['w'] || state.keys['arrowup']) my -= 1;
       if (state.keys['s'] || state.keys['arrowdown']) my += 1;
@@ -1415,14 +1502,12 @@
       state.cam.x += (state.player.x - state.cam.x) * 0.15;
       state.cam.y += (state.player.y - state.cam.y) * 0.15;
 
-      // Yakın sandık kontrolü
       state.nearChest = state.chests.find(c => !c.looted && Math.hypot(state.player.x - c.x, state.player.y - c.y) < 58) || null;
       document.getElementById('openChestBtn').style.display = state.nearChest ? 'block' : 'none';
 
       state.nearTrader = state.traders.find(t => Math.hypot(state.player.x - t.x, state.player.y - t.y) < 60) || null;
       document.getElementById('traderBtn').style.display = state.nearTrader ? 'block' : 'none';
 
-      // Hayvanlar
       for (let i = state.animals.length - 1; i >= 0; i--) {
         const a = state.animals[i];
         if (a.hitFlash > 0) a.hitFlash -= dt;
@@ -1442,7 +1527,6 @@
         if (a.hp <= 0) { state.hunger = Math.min(100, state.hunger + 22); toast('Avlandın! +22 Açlık'); state.animals.splice(i, 1); }
       }
 
-      // Gece zombi dalgaları
       if (state.night) {
         state.spawnTimer -= dt;
         if (state.spawnTimer <= 0 && state.zombies.length < 24) {
@@ -1458,7 +1542,7 @@
           else toast('DEV BİR CANAVAR YAKLAŞIYOR!');
         }
       } else if (state.boss) {
-        state.boss = null; // gün doğunca canavar geri çekilir
+        state.boss = null;
       }
       state.zombies.forEach(z => {
         const dx = state.player.x - z.x, dy = state.player.y - z.y, d = Math.hypot(dx, dy) || 1;
@@ -1480,7 +1564,6 @@
         }
       }
 
-      // Mermiler
       for (let i = state.bullets.length - 1; i >= 0; i--) {
         const b = state.bullets[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
         state.zombies.forEach(z => { if (Math.hypot(b.x - z.x, b.y - z.y) < z.size + 8) { z.hp -= b.dmg; b.life = 0; } });
@@ -1579,7 +1662,7 @@
       state.bullets.forEach(b => drawItemIcon(ctx, 'ammo', b.x, b.y, 12));
       drawPerson(state.player.x, state.player.y, state.player.dir, state.team ? '#3b82f6' : state.customColor, state.player.moving ? animBase : 0, state.name, state.torchOn);
       Object.values(state.peers).forEach(p => {
-        if (performance.now() - p.t > 3000) return;
+        if (performance.now() - p.t > 5500) return;
         drawPerson(p.x, p.y, p.dir, p.team ? '#f472b6' : '#f59e0b', p.moving ? animBase : 0, p.name, false);
       });
 
@@ -1698,6 +1781,7 @@
     document.getElementById('startBtn').addEventListener('click', () => {
       if (document.activeElement?.blur) document.activeElement.blur();
       state.name = (document.getElementById('nameInput').value || 'Oyuncu').trim().slice(0, 14);
+      state.serverKey = document.getElementById('serverSelect').value || 'hivemq';
       const rc = (document.getElementById('roomCodeInput').value || '').trim().slice(0, 40);
       if (state.mode === 'solo') state.roomCode = rc || 'SOLO-1';
       else if (state.mode === 'cloud') state.roomCode = 'GLOBAL';
