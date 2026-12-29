@@ -6,6 +6,27 @@
   <title>Outpost: Gün/Gece Savunma</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/mqttws31.min.js"></script>
+  <script>
+    window.loadMqttFallback = function(cb) {
+      if ((window.Paho && window.Paho.MQTT) || window.Paho) return cb(true);
+      const urls = [
+        'https://cdn.jsdelivr.net/npm/paho-mqtt@1.1.0/paho-mqtt-min.js',
+        'https://unpkg.com/paho-mqtt@1.1.0/paho-mqtt-min.js',
+        'https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/mqttws31.min.js'
+      ];
+      let i = 0;
+      function tryNext() {
+        if ((window.Paho && window.Paho.MQTT) || window.Paho) return cb(true);
+        if (i >= urls.length) return cb(false);
+        const s = document.createElement('script');
+        s.src = urls[i++];
+        s.onload = () => setTimeout(() => cb(!!((window.Paho && window.Paho.MQTT) || window.Paho)), 150);
+        s.onerror = tryNext;
+        document.head.appendChild(s);
+      }
+      tryNext();
+    };
+  </script>
   <style>
     * {
       box-sizing: border-box;
@@ -142,7 +163,7 @@
       font-weight: 700;
     }
 
-    #clanBtnHud {
+    #clanBtnHud, #keyEditBtnHud {
       pointer-events: auto;
       background: rgba(15, 23, 20, 0.9);
       border: 1px solid rgba(251, 191, 36, 0.55);
@@ -152,6 +173,37 @@
       font-size: 11px;
       font-weight: 800;
       cursor: pointer;
+    }
+    #keyEditBtnHud {
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #bae6fd;
+    }
+    #keyEditBtnHud.active {
+      background: rgba(2, 132, 199, 0.92);
+      color: #fff;
+    }
+
+    #keyEditBar {
+      position: fixed;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 32;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(56, 189, 248, 0.6);
+      border-radius: 12px;
+      padding: 7px 12px;
+      pointer-events: auto;
+      font-size: 11px;
+      flex-wrap: wrap;
+    }
+    #keyEditBar.open { display: flex; }
+    .editable-key.edit-mode {
+      box-shadow: 0 0 0 3px #38bdf8, 0 8px 22px rgba(0,0,0,0.65);
+      cursor: grab;
     }
 
     #clanPanel {
@@ -480,7 +532,17 @@
         <span id="dayText">Gün 1</span>
       </div>
 
-      <button id="clanBtnHud">KLAN</button>
+      <div style="display:flex;gap:5px;pointer-events:auto;">
+        <button id="keyEditBtnHud">TUŞ AYAR</button>
+        <button id="clanBtnHud">KLAN</button>
+      </div>
+    </div>
+
+    <div id="keyEditBar">
+      <span id="keyEditTargetLabel" style="color:#7dd3fc;font-weight:800;">VUR</span>
+      <input id="keyScaleSlider" type="range" min="0.65" max="1.65" step="0.05" value="1" style="width:95px;" />
+      <button class="mini-btn" id="keyResetBtn" style="background:#f59e0b;color:#111827;">SIFIRLA</button>
+      <button class="mini-btn" id="keyDoneBtn">TAMAM</button>
     </div>
 
     <div id="clanPanel">
@@ -527,11 +589,11 @@
       <div class="slot" data-slot="5"><span class="slot-key">6</span><canvas class="slot-icon" data-icon="grenade" width="24" height="24"></canvas><span class="slot-label">Boş</span></div>
     </div>
 
-    <div class="joy-zone" id="joyZone"><div class="joy-knob" id="joyKnob"></div></div>
-    <button class="round-btn" id="craftBtn">CRAFT</button>
-    <button class="round-btn" id="cycleBtn">YAPI</button>
-    <button class="round-btn" id="buildBtn">KUR</button>
-    <button class="round-btn" id="actionBtn">VUR</button>
+    <div class="joy-zone editable-key" data-key-id="joyZone" data-key-label="JOY" id="joyZone"><div class="joy-knob" id="joyKnob"></div></div>
+    <button class="round-btn editable-key" data-key-id="craftBtn" data-key-label="CRAFT" id="craftBtn">CRAFT</button>
+    <button class="round-btn editable-key" data-key-id="cycleBtn" data-key-label="YAPI" id="cycleBtn">YAPI</button>
+    <button class="round-btn editable-key" data-key-id="buildBtn" data-key-label="KUR" id="buildBtn">KUR</button>
+    <button class="round-btn editable-key" data-key-id="actionBtn" data-key-label="VUR" id="actionBtn">VUR</button>
   </div>
 
   <div id="menuOverlay">
@@ -697,6 +759,101 @@
       traders: [], nearTrader: null, boss: null, bossSpawnedDay: 0
     };
 
+    // ---------- TUŞ KONUM & BÜYÜKLÜK AYARI ----------
+    const KEY_STORAGE_KEY = 'outpost_key_layout_v1';
+    let keyEditMode = false;
+    let selectedKeyId = 'actionBtn';
+    let keyLayout = {};
+
+    function loadKeyLayout() {
+      try { keyLayout = JSON.parse(localStorage.getItem(KEY_STORAGE_KEY) || '{}'); } catch (e) { keyLayout = {}; }
+    }
+    function saveKeyLayout() {
+      try { localStorage.setItem(KEY_STORAGE_KEY, JSON.stringify(keyLayout)); } catch (e) {}
+    }
+    function applyKeyLayout() {
+      document.querySelectorAll('.editable-key').forEach(el => {
+        const id = el.dataset.keyId;
+        const cfg = keyLayout[id];
+        if (!cfg) {
+          el.style.left = ''; el.style.right = ''; el.style.top = ''; el.style.bottom = ''; el.style.transform = '';
+          return;
+        }
+        el.style.left = cfg.left + 'px';
+        el.style.top = cfg.top + 'px';
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+        el.style.transform = `scale(${cfg.scale || 1})`;
+        el.style.transformOrigin = 'center center';
+      });
+    }
+    function selectEditableKey(el) {
+      selectedKeyId = el.dataset.keyId;
+      document.getElementById('keyEditTargetLabel').textContent = el.dataset.keyLabel || selectedKeyId;
+      const cfg = keyLayout[selectedKeyId] || {};
+      document.getElementById('keyScaleSlider').value = cfg.scale || 1;
+    }
+    function initKeyEditor() {
+      loadKeyLayout();
+      applyKeyLayout();
+      const editBtn = document.getElementById('keyEditBtnHud');
+      const bar = document.getElementById('keyEditBar');
+      const slider = document.getElementById('keyScaleSlider');
+      const resetBtn = document.getElementById('keyResetBtn');
+      const doneBtn = document.getElementById('keyDoneBtn');
+
+      function setEdit(on) {
+        keyEditMode = on;
+        editBtn.classList.toggle('active', on);
+        bar.classList.toggle('open', on);
+        document.querySelectorAll('.editable-key').forEach(el => el.classList.toggle('edit-mode', on));
+        if (on) {
+          const first = document.querySelector(`[data-key-id="${selectedKeyId}"]`) || document.querySelector('.editable-key');
+          if (first) selectEditableKey(first);
+          toast('Tuşları sürükle, kaydırıcıyla büyüt/küçült');
+        }
+      }
+
+      editBtn.addEventListener('click', () => setEdit(!keyEditMode));
+      doneBtn.addEventListener('click', () => { saveKeyLayout(); setEdit(false); toast('Tuş ayarları kaydedildi'); });
+      resetBtn.addEventListener('click', () => { keyLayout = {}; saveKeyLayout(); applyKeyLayout(); slider.value = 1; toast('Tuşlar sıfırlandı'); });
+      slider.addEventListener('input', () => {
+        const el = document.querySelector(`[data-key-id="${selectedKeyId}"]`);
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const scale = parseFloat(slider.value) || 1;
+        keyLayout[selectedKeyId] = { left: cx - el.offsetWidth / 2, top: cy - el.offsetHeight / 2, scale };
+        applyKeyLayout();
+        saveKeyLayout();
+      });
+
+      let dragEl = null, ox = 0, oy = 0;
+      document.querySelectorAll('.editable-key').forEach(el => {
+        el.addEventListener('pointerdown', e => {
+          if (!keyEditMode) return;
+          e.preventDefault(); e.stopPropagation();
+          selectEditableKey(el);
+          const r = el.getBoundingClientRect();
+          dragEl = el;
+          ox = e.clientX - r.left;
+          oy = e.clientY - r.top;
+        }, true);
+      });
+      window.addEventListener('pointermove', e => {
+        if (!keyEditMode || !dragEl) return;
+        const id = dragEl.dataset.keyId;
+        const scale = (keyLayout[id] && keyLayout[id].scale) || 1;
+        const left = Math.max(4, Math.min(viewW - dragEl.offsetWidth - 4, e.clientX - ox));
+        const top = Math.max(46, Math.min(viewH - dragEl.offsetHeight - 4, e.clientY - oy));
+        keyLayout[id] = { left, top, scale };
+        applyKeyLayout();
+      }, true);
+      window.addEventListener('pointerup', () => {
+        if (dragEl) { saveKeyLayout(); dragEl = null; }
+      }, true);
+    }
+
     function getSaveKey() { return 'outpost_save_' + (state.roomCode || 'SOLO-1'); }
     function saveWorld() {
       try {
@@ -807,6 +964,25 @@
       }
     }
 
+    // ---------- DUVAR ÇARPIŞMASI ----------
+    function resolveStructureCollisions(entity, radius) {
+      for (let i = 0; i < state.structures.length; i++) {
+        const s = state.structures[i];
+        if (s.type !== 'wood' && s.type !== 'stone') continue;
+        const wallR = 20;
+        const dx = entity.x - s.x;
+        const dy = entity.y - s.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = radius + wallR;
+        if (dist < minDist) {
+          const nx = dist > 0.001 ? dx / dist : 1;
+          const ny = dist > 0.001 ? dy / dist : 0;
+          entity.x = s.x + nx * minDist;
+          entity.y = s.y + ny * minDist;
+        }
+      }
+    }
+
     // ---------- HİKAYE MODU ----------
     const STORY_LINES = [
       { t: 'Dünya sustu... Önce haberler kesildi, sonra ışıklar, sonra sesler.', sad: false },
@@ -871,7 +1047,7 @@
       const pc = document.getElementById('questPortrait').getContext('2d');
       pc.clearRect(0, 0, 34, 34);
       pc.fillStyle = '#e8bb8d'; pc.beginPath(); pc.arc(17, 18, 14, 0, 7); pc.fill();
-      pc.fillStyle = '#1e293b'; pc.beginPath(); pc.arc(12, 16, 1.6, 0, 7); pc.arc(22, 16, 1.6, 0, 7); c.fill();
+      pc.fillStyle = '#1e293b'; pc.beginPath(); pc.arc(12, 16, 1.6, 0, 7); pc.arc(22, 16, 1.6, 0, 7); pc.fill();
       pc.strokeStyle = '#1e293b'; pc.lineWidth = 1.4;
       pc.beginPath(); if (sad) { pc.moveTo(12, 24); pc.quadraticCurveTo(17, 20, 22, 24); } else { pc.moveTo(12, 22); pc.quadraticCurveTo(17, 26, 22, 22); }
       pc.stroke();
@@ -1280,7 +1456,7 @@
       const type = BUILD_TYPES[state.buildIdx];
       if ((state.craftedBuilds[type] || 0) <= 0) { toast('Önce Craft ile ' + BUILD_NAMES[type] + ' üret'); return; }
       state.craftedBuilds[type] -= 1;
-      state.structures.push({ x: state.player.x + Math.cos(state.player.dir) * 48, y: state.player.y + Math.sin(state.player.dir) * 48, type, hp: 100 });
+      state.structures.push({ x: state.player.x + Math.cos(state.player.dir) * 48, y: state.player.y + Math.sin(state.player.dir) * 48, type, hp: 100, cooldown: 0 });
       toast(BUILD_NAMES[type] + ' kuruldu'); updateHud(); saveWorld();
       if (state.storyMode && !state.questFlags.build) { state.questFlags.build = true; showQuest('İlk duvarımı ördüm. Belki burası bir yuva olabilir.', false); }
     }
@@ -1362,7 +1538,7 @@
       try {
         const clientId = 'cl_' + state.myId + '_' + Math.random().toString(36).slice(2, 5);
         const client = new PahoNS.Client(br.host, br.port, br.path, clientId);
-        client.onConnectionLost = (resp) => {
+        client.onConnectionLost = () => {
           state.mqttConnected = false;
           state.netStatus = 'Yeniden bağlanıyor';
           updateHud();
@@ -1416,10 +1592,16 @@
         : `${MQTT_BASE}/room/${roomKey}/presence`;
       if (!state.myId) state.myId = 'pl_' + Math.random().toString(36).slice(2, 9);
 
-      const PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
+      let PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
+      if (!PahoNS && window.loadMqttFallback) {
+        state.netStatus = 'Kütüphane yükleniyor';
+        updateHud();
+        await new Promise(res => window.loadMqttFallback(() => res()));
+        PahoNS = (window.Paho && window.Paho.MQTT) ? window.Paho.MQTT : window.Paho;
+      }
       if (!PahoNS) {
         state.netStatus = 'MQTT yok';
-        toast('Çok oyunculu kütüphanesi yüklenemedi');
+        toast('Çok oyunculu kütüphanesi yüklenemedi (Ağ/VPN kontrol et)');
         updateHud();
         return;
       }
@@ -1496,6 +1678,7 @@
         mx /= len; my /= len;
         state.player.x = Math.max(-WORLD / 2, Math.min(WORLD / 2, state.player.x + mx * 220 * dt));
         state.player.y = Math.max(-WORLD / 2, Math.min(WORLD / 2, state.player.y + my * 220 * dt));
+        resolveStructureCollisions(state.player, 14);
         state.player.dir = Math.atan2(my, mx);
       }
       if (state.mouseDown) doAction();
@@ -1516,12 +1699,14 @@
         if (a.aggr && dp < 200) {
           const dx = state.player.x - a.x, dy = state.player.y - a.y, d = Math.hypot(dx, dy) || 1;
           a.x += (dx / d) * a.sp * dt; a.y += (dy / d) * a.sp * dt;
+          resolveStructureCollisions(a, a.r);
           a.face = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 0 : Math.PI) : (dy >= 0 ? Math.PI / 2 : -Math.PI / 2);
           if (dp < a.r + 16) state.player.hp = Math.max(0, state.player.hp - 7 * dt);
         } else {
           if (a.aiT <= 0) { a.vx = (Math.random() - 0.5) * a.sp; a.vy = (Math.random() - 0.5) * a.sp; a.aiT = 2 + Math.random() * 3; }
           a.x = Math.max(-WORLD/2, Math.min(WORLD/2, a.x + a.vx * dt));
           a.y = Math.max(-WORLD/2, Math.min(WORLD/2, a.y + a.vy * dt));
+          resolveStructureCollisions(a, a.r);
           if (Math.abs(a.vx) > 1 || Math.abs(a.vy) > 1) a.face = Math.abs(a.vx) >= Math.abs(a.vy) ? (a.vx >= 0 ? 0 : Math.PI) : (a.vy >= 0 ? Math.PI / 2 : -Math.PI / 2);
         }
         if (a.hp <= 0) { state.hunger = Math.min(100, state.hunger + 22); toast('Avlandın! +22 Açlık'); state.animals.splice(i, 1); }
@@ -1549,6 +1734,7 @@
         const buffed = state.boss && Math.hypot(state.boss.x - z.x, state.boss.y - z.y) < state.boss.auraR;
         const sp = z.speed * (buffed ? 1.4 : 1);
         z.x += (dx / d) * sp * dt; z.y += (dy / d) * sp * dt;
+        resolveStructureCollisions(z, z.size);
         if (d < z.size + 18) state.player.hp = Math.max(0, state.player.hp - 10 * dt);
         if (Math.hypot(z.x, z.y) < z.size + 36 && !state.shieldActive) state.houseHp = Math.max(0, state.houseHp - 8 * dt);
       });
@@ -1556,6 +1742,7 @@
       if (state.boss) {
         const b = state.boss, dx = state.player.x - b.x, dy = state.player.y - b.y, d = Math.hypot(dx, dy) || 1;
         b.x += (dx / d) * b.speed * dt; b.y += (dy / d) * b.speed * dt;
+        resolveStructureCollisions(b, b.size);
         if (d < b.size + 20) state.player.hp = Math.max(0, state.player.hp - 22 * dt);
         if (b.hp <= 0) {
           state.boss = null;
@@ -1564,10 +1751,43 @@
         }
       }
 
+      // Taretler: en yakın zombiye veya boss'a otomatik ateş eder
+      state.structures.forEach(s => {
+        if (s.type !== 'turret') return;
+        s.cooldown = (s.cooldown || 0) - dt;
+        if (s.cooldown > 0) return;
+
+        let target = null, bestD = 320;
+        state.zombies.forEach(z => {
+          const d = Math.hypot(z.x - s.x, z.y - s.y);
+          if (d < bestD) { bestD = d; target = z; }
+        });
+        if (!target && state.boss) {
+          const d = Math.hypot(state.boss.x - s.x, state.boss.y - s.y);
+          if (d < bestD + 40) target = state.boss;
+        }
+        if (target) {
+          const ang = Math.atan2(target.y - s.y, target.x - s.x);
+          state.bullets.push({
+            x: s.x + Math.cos(ang) * 18,
+            y: s.y + Math.sin(ang) * 18,
+            vx: Math.cos(ang) * 520,
+            vy: Math.sin(ang) * 520,
+            life: 0.9,
+            dmg: 18
+          });
+          s.cooldown = 0.45;
+        }
+      });
+
       for (let i = state.bullets.length - 1; i >= 0; i--) {
         const b = state.bullets[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
         state.zombies.forEach(z => { if (Math.hypot(b.x - z.x, b.y - z.y) < z.size + 8) { z.hp -= b.dmg; b.life = 0; } });
         state.animals.forEach(a => { if (Math.hypot(b.x - a.x, b.y - a.y) < a.r + 8) { a.hp -= b.dmg; a.hitFlash = 0.14; b.life = 0; } });
+        if (state.boss && Math.hypot(b.x - state.boss.x, b.y - state.boss.y) < state.boss.size + 8) {
+          state.boss.hp -= b.dmg;
+          b.life = 0;
+        }
         if (b.life <= 0) state.bullets.splice(i, 1);
       }
 
@@ -1700,14 +1920,15 @@
 
     let actionTimer = null;
     document.getElementById('actionBtn').addEventListener('pointerdown', e => {
+      if (keyEditMode) return;
       e.preventDefault(); state.mouseDown = true; doAction();
       clearInterval(actionTimer); actionTimer = setInterval(doAction, 110);
     });
     window.addEventListener('pointerup', () => { state.mouseDown = false; clearInterval(actionTimer); });
     window.addEventListener('pointercancel', () => { state.mouseDown = false; clearInterval(actionTimer); });
-    document.getElementById('buildBtn').addEventListener('pointerdown', e => { e.preventDefault(); placeStructure(); });
-    document.getElementById('cycleBtn').addEventListener('pointerdown', e => { e.preventDefault(); state.buildIdx = (state.buildIdx + 1) % BUILD_TYPES.length; toast('Yapı: ' + BUILD_NAMES[BUILD_TYPES[state.buildIdx]]); });
-    document.getElementById('craftBtn').addEventListener('pointerdown', e => { e.preventDefault(); document.getElementById('craftPanel').classList.toggle('open'); renderCraftList(); });
+    document.getElementById('buildBtn').addEventListener('pointerdown', e => { if (keyEditMode) return; e.preventDefault(); placeStructure(); });
+    document.getElementById('cycleBtn').addEventListener('pointerdown', e => { if (keyEditMode) return; e.preventDefault(); state.buildIdx = (state.buildIdx + 1) % BUILD_TYPES.length; toast('Yapı: ' + BUILD_NAMES[BUILD_TYPES[state.buildIdx]]); });
+    document.getElementById('craftBtn').addEventListener('pointerdown', e => { if (keyEditMode) return; e.preventDefault(); document.getElementById('craftPanel').classList.toggle('open'); renderCraftList(); });
     document.getElementById('openChestBtn').addEventListener('click', openNearbyChest);
     document.getElementById('traderBtn').addEventListener('click', openNearbyTrader);
 
@@ -1720,8 +1941,8 @@
       joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
       state.joyVec.x = dx / maxR; state.joyVec.y = dy / maxR;
     }
-    joyZone.addEventListener('pointerdown', e => { e.preventDefault(); joyActive = true; handleJoy(e); });
-    joyZone.addEventListener('pointermove', e => { if (joyActive) handleJoy(e); });
+    joyZone.addEventListener('pointerdown', e => { if (keyEditMode) return; e.preventDefault(); joyActive = true; handleJoy(e); });
+    joyZone.addEventListener('pointermove', e => { if (!keyEditMode && joyActive) handleJoy(e); });
     window.addEventListener('pointerup', () => { if (!joyActive) return; joyActive = false; joyKnob.style.transform = 'translate(0,0)'; state.joyVec.x = 0; state.joyVec.y = 0; });
 
     document.getElementById('clanBtnHud').addEventListener('click', () => { document.getElementById('clanPanel').classList.toggle('open'); renderClanList(); });
@@ -1790,7 +2011,7 @@
       function beginGame() {
         start3DIntro(() => {
           document.getElementById('hud').style.display = 'block';
-          resizeCanvas(); initHudIcons(); generateWorld(); loadWorld(); renderCraftList();
+          resizeCanvas(); initHudIcons(); initKeyEditor(); generateWorld(); loadWorld(); renderCraftList();
           setInterval(saveWorld, 8000);
           state.running = true; updateHud();
           toast('Dünya: ' + state.roomCode + ' · Slotlar boş, Craft ile üret!');
